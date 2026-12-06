@@ -27,6 +27,7 @@ zz-trial-b-overfit"""
 runs = 1
 max_minutes = 20
 max_steps = 80
+agent_version = "0.173.0"
 
 [models.sol-6-2-codex-2026-12-05]
 codex_login = "~/.codex"

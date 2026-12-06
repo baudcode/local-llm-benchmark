@@ -13,3 +13,4 @@ build/
 .ruff_cache/
 /runs/
 /hardware.local.toml
+/models.local/

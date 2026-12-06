@@ -1,4 +1,4 @@
-"""Minimal coding agent for an OpenAI-compatible Chat Completions endpoint.
+"""Minimal coding agent for OpenAI-compatible Chat Completions and Responses endpoints.
 
 The agent has the tools ``bash``, ``write_file``, ``edit_file`` and ``finish``,
 and it works in one folder. Shell commands run in the harness sandbox.
@@ -208,13 +208,59 @@ def fit_history(messages: list[dict[str, object]], budget: int) -> None:
 
 
 def chat(model: ModelDef, messages: list[dict[str, object]]) -> dict[str, object]:
-    """Send one Chat Completions request."""
+    """Request a reply in the agent loop's Chat Completions format."""
+    if model.api == "responses":
+        return responses(model, messages)
     body = {"model": model.model_id, "messages": messages, "tools": TOOLS, "max_tokens": MAX_REPLY_TOKENS}
     if model.reasoning_effort:
         body["reasoning_effort"] = model.reasoning_effort
     request = urllib.request.Request(model.base_url + "/chat/completions", json.dumps(body).encode(), model.headers())
     with urllib.request.urlopen(request, timeout=900) as response:
         return json.load(response)
+
+
+def responses(model: ModelDef, messages: list[dict[str, object]]) -> dict[str, object]:
+    """Translate the local conversation to stateless Responses requests."""
+    items = []
+    for message in messages:
+        role = message["role"]
+        if role == "tool":
+            items.append({"type": "function_call_output", "call_id": message["tool_call_id"], "output": message["content"]})
+            continue
+        if message["content"] or role != "assistant":
+            items.append({"role": role, "content": message["content"]})
+        for call in message.get("tool_calls", []):
+            items.append({"type": "function_call", "call_id": call["id"], **call["function"]})
+    body = {
+        "model": model.model_id,
+        "input": items,
+        "tools": [{"type": "function", **tool["function"], "strict": False} for tool in TOOLS],
+        "max_output_tokens": MAX_REPLY_TOKENS,
+        "store": False,
+    }
+    if model.reasoning_effort:
+        body["reasoning"] = {"effort": model.reasoning_effort}
+    request = urllib.request.Request(model.base_url + "/responses", json.dumps(body).encode(), model.headers())
+    with urllib.request.urlopen(request, timeout=900) as response:
+        reply = json.load(response)
+    if not isinstance(reply, dict) or reply.get("error") or not isinstance(reply.get("output"), list):
+        raise ValueError("the endpoint returned an invalid Responses result")
+    calls = []
+    content = []
+    for item in reply["output"]:
+        if item.get("type") == "function_call":
+            call_id, name, arguments = item.get("call_id"), item.get("name"), item.get("arguments")
+            if not all(isinstance(value, str) for value in (call_id, name, arguments)) or not call_id:
+                raise ValueError("the endpoint returned an invalid function call")
+            calls.append({"id": call_id, "type": "function", "function": {"name": name, "arguments": arguments}})
+        elif item.get("type") == "message":
+            content.extend(part.get("text", "") for part in item.get("content", []) if part.get("type") == "output_text")
+    usage = reply.get("usage") or {}
+    return {
+        "choices": [{"message": {"content": "\n".join(content), "tool_calls": calls}}],
+        "usage": {"prompt_tokens": usage.get("input_tokens", 0), "completion_tokens": usage.get("output_tokens", 0)},
+        "timings": reply.get("timings"),
+    }
 
 
 def _positive_number(value: object) -> bool:

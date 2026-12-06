@@ -1,22 +1,36 @@
 """Run tasks with a model and an agent, and decide if each run measures the model."""
 
 import json
+import platform
 import time
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
 from llm_bench import paths
 from llm_bench.agents.base import Agent, Limits, RunStats
 from llm_bench.clean import remove
-from llm_bench.context import ContextNeed, context_need
+from llm_bench.context import context_need
 from llm_bench.models import ModelDef, server_context
 from llm_bench.report import report
 from llm_bench.runlog import RunLog, count
-from llm_bench.sandbox import Workspace, make_run_tmp, run_bash
+from llm_bench.sandbox import Workspace, make_run_tmp, run_bash, sandbox_backend, sandbox_problem, stage_flutter_cache
 from llm_bench.tasks import Task, grade, prepare
 
 MAX_INVALID_IN_A_ROW = 2
+
+
+@dataclass(frozen=True)
+class BatchTag:
+    """Identity and limits of one batch. Each record of the batch stores these fields."""
+
+    batch: str
+    config_digest: str
+    max_minutes: float
+    max_steps: int
+    agent_overhead_tokens: int
+    controller_platform: str = ""
+    sandbox_backend: str = ""
 
 
 def invalid_reason(stats: RunStats, grader_exit: int, context_tokens: int) -> str:
@@ -40,7 +54,7 @@ def task_env(task: Task) -> Path | None:
     return env_dir if (env_dir / "bin" / "python").exists() else None
 
 
-def preflight(tasks: list[Task], model: ModelDef, agent: Agent, log: RunLog) -> list[str]:
+def preflight(tasks: list[Task], model: ModelDef, agent: Agent, log: RunLog, *, sandbox: bool = True) -> list[str]:
     """Check the agent, the endpoint and the sandbox of each task before a run starts.
 
     Args:
@@ -55,32 +69,37 @@ def preflight(tasks: list[Task], model: ModelDef, agent: Agent, log: RunLog) -> 
     probe = paths.WORK_ROOT / "preflight" / "work"
     probe.mkdir(parents=True, exist_ok=True)
     log.stage("Preflight")
+    problem = sandbox_problem(sandbox)
+    if problem:
+        log.problem(problem)
+        return [problem]
     log.info("endpoint", model.base_url)
     log.info("agent check", f"one request with the agent {agent.name}; the model must answer with a tool call")
     start = time.time()
-    problems = agent.preflight(model, Workspace(probe.resolve()))
+    problems = agent.preflight(model, Workspace(probe.resolve(), sandbox=sandbox))
     if not problems:
         log.passed(f"agent and endpoint ({time.time() - start:.1f} s)")
         log.passed(f"agent overhead: {agent.overhead_tokens(model)[0]:,} tokens")
     unique = list({task.id: task for task in tasks}.values())
-    log.info("sandbox check", f"write test and task Python for {count(len(unique), 'task')} in {probe}")
+    check_name = "sandbox" if sandbox else "workspace"
+    log.info(f"{check_name} check", f"write test and task Python for {count(len(unique), 'task')} in {probe}")
     before = len(problems)
     for task in unique:
         env_dir = task_env(task)
-        space = Workspace(probe.resolve(), env_dir)
+        space = Workspace(probe.resolve(), env_dir, sandbox=sandbox)
         command = "touch probe.txt && ls probe.txt" + (" && python -c 'print(1)'" if env_dir else "")
         if "[exit code 0]" not in run_bash(command, space, 60):
-            problems.append(f"{task.id}: the sandbox cannot write the work folder or run the task Python")
+            problems.append(f"{task.id}: could not write the work folder or run the task Python")
         if (task.path / "tests" / "pyproject.toml").exists() and not env_dir:
             problems.append(f"{task.id}: the grader environment does not exist. Run `llm-bench check {task.id}` first.")
     if len(problems) == before:
-        log.passed(f"sandbox and task Python: {count(len(unique), 'task')}")
+        log.passed(f"{check_name} and task Python: {count(len(unique), 'task')}")
     for problem in problems:
         log.problem(problem)
     return problems
 
 
-def run_model(task: Task, model: ModelDef, agent: Agent, limits: Limits, log: RunLog) -> bool | None:
+def run_model(task: Task, model: ModelDef, agent: Agent, limits: Limits, log: RunLog, tag: BatchTag) -> bool | None:
     """Let an agent do one task with a model in a sandboxed work folder, then grade it.
 
     Args:
@@ -89,6 +108,7 @@ def run_model(task: Task, model: ModelDef, agent: Agent, limits: Limits, log: Ru
         agent: Agent of the run.
         limits: Reply limit, time limit (without grading) and context size.
         log: Progress output; it shows the folders, each action of the agent and the grade.
+        tag: Identity of the batch; the record stores it.
 
     Returns:
         True or False for the grade of a valid run, None when the run is not valid.
@@ -102,13 +122,15 @@ def run_model(task: Task, model: ModelDef, agent: Agent, limits: Limits, log: Ru
     transcript = out / f"{task.id}-{stamp}.jsonl"
     env_dir = task_env(task)
     tmp = make_run_tmp()
-    space = Workspace(workdir.resolve(), env_dir, task.outputs, tmp)
     log.info("work folder", str(workdir))
     log.info("transcript", str(transcript))
     log.info("python", str(env_dir) if env_dir else "no task environment")
     log.info("answer files", ", ".join(task.outputs) or "none; the task changes files that exist")
     log.note(f"agent {agent.name} started")
     try:
+        sandbox = tag.sandbox_backend != "none"
+        flutter_cache = stage_flutter_cache(tmp) if sandbox and task.topic.startswith("flutter-") else None
+        space = Workspace(workdir.resolve(), env_dir, task.outputs, tmp, flutter_cache, sandbox)
         stats = agent.run(space, model, limits, transcript, log)
     finally:
         remove(tmp)
@@ -128,9 +150,10 @@ def run_model(task: Task, model: ModelDef, agent: Agent, limits: Limits, log: Ru
         "transcript": transcript.name,
         "log_tail": result.log_tail[-1200:],
     }
+    record |= asdict(tag)
+    record["context_tokens"] = limits.context_tokens
     if model.remote_session:
         record["remote_session"] = model.remote_session
-        record["context_tokens"] = limits.context_tokens
     with (out / "results.jsonl").open("a") as handle:
         handle.write(json.dumps(record) + "\n")
     report(model.name)
@@ -143,38 +166,67 @@ def run_model(task: Task, model: ModelDef, agent: Agent, limits: Limits, log: Ru
     return None if invalid else result.passed
 
 
-def skip_task(task: Task, model: ModelDef, agent: Agent, need: ContextNeed, context_tokens: int, log: RunLog) -> None:
-    """Record that a task does not fit the context of the model with this agent, without a run."""
+def skip_task(task: Task, model: ModelDef, agent: Agent, context_tokens: int, log: RunLog, tag: BatchTag, *, needed_tokens: int = 0) -> None:
+    """Record a task availability or context limit without running the task."""
     out = paths.RUNS / model.name
     out.mkdir(parents=True, exist_ok=True)
-    reason = f"needs {need.needed:,} tokens, the model has {context_tokens:,}"
-    record = {"task": task.id, "topic": task.topic, "model": model.name, "agent_name": agent.name, "stamp": time.strftime("%Y%m%d-%H%M%S"), "skipped": reason, "needed_tokens": need.needed}
+    reason = task.skip_reason or f"needs {needed_tokens:,} tokens, the model has {context_tokens:,}"
+    record = {"task": task.id, "topic": task.topic, "model": model.name, "agent_name": agent.name, "stamp": time.strftime("%Y%m%d-%H%M%S"), "skipped": reason}
+    record.update({"skip_kind": "unavailable"} if task.skip_reason else {"needed_tokens": needed_tokens})
+    record |= asdict(tag)
+    if context_tokens:
+        record["context_tokens"] = context_tokens
     if model.remote_session:
         record["remote_session"] = model.remote_session
-        record["context_tokens"] = context_tokens
     with (out / "results.jsonl").open("a") as handle:
         handle.write(json.dumps(record) + "\n")
     report(model.name)
     log.result(f"{task.id}: SKIPPED ({reason})", "skipped")
 
 
-def run_batch(tasks: list[Task], model: ModelDef, agent: Agent, max_steps: int, max_minutes: float, log: RunLog) -> int:
-    """Run tasks in sequence and show the progress. Stop when the setup looks broken."""
+def run_batch(tasks: list[Task], model: ModelDef, agent: Agent, max_steps: int, max_minutes: float, log: RunLog, digest: str = "", *, sandbox: bool = True) -> int:
+    """Run tasks in sequence and show the progress. Stop when the setup looks broken.
+
+    Args:
+        tasks: Tasks of the batch, with one entry for each run.
+        model: Model of the batch, with its endpoint resolved.
+        agent: Agent of the batch.
+        max_steps: Reply limit of one run.
+        max_minutes: Time limit of one run, without grading.
+        log: Progress output.
+        digest: Hash of the settings of the batch; `publish` compares it with the config.
+
+    Returns:
+        0 when the batch is complete, 2 when the preflight failed or the stop rule stopped the batch.
+    """
+    runnable = [task for task in tasks if not task.skip_reason]
+    if not runnable:
+        tag = BatchTag(time.strftime("%Y%m%d-%H%M%S"), digest, max_minutes, max_steps, 0)
+        for task in tasks:
+            skip_task(task, model, agent, model.context_tokens, log, tag)
+        log.summary("all selected tasks are skipped")
+        return 0
     context_tokens = server_context(model)
     limits = Limits(max_steps=max_steps, max_minutes=max_minutes, context_tokens=context_tokens)
     log.header(model.name, agent.name, agent.version(), len(tasks), limits, model.reasoning_effort)
-    if preflight(tasks, model, agent, log):
+    backend = sandbox_backend(sandbox)
+    log.info("sandbox", backend)
+    if preflight(runnable, model, agent, log, sandbox=sandbox):
         log.summary("preflight failed, no run started")
         return 2
+    tag = BatchTag(time.strftime("%Y%m%d-%H%M%S"), digest, max_minutes, max_steps, agent.overhead_tokens(model)[0], platform.platform(), backend)
     outcomes: list[bool | None] = []
     for index, task in enumerate(tasks, 1):
         log.task(index, len(tasks), task.id, task.topic)
+        if task.skip_reason:
+            skip_task(task, model, agent, context_tokens, log, tag)
+            continue
         need = context_need(task, model, agent)
         log.info("context", f"needs {need.needed:,} of {context_tokens:,} tokens ({need.needed / context_tokens:.0%})")
         if need.needed > context_tokens:
-            skip_task(task, model, agent, need, context_tokens, log)
+            skip_task(task, model, agent, context_tokens, log, tag, needed_tokens=need.needed)
             continue
-        outcomes.append(run_model(task, model, agent, limits, log))
+        outcomes.append(run_model(task, model, agent, limits, log, tag))
         if outcomes[-MAX_INVALID_IN_A_ROW:] == [None] * MAX_INVALID_IN_A_ROW:
             log.problem(f"stopped: {MAX_INVALID_IN_A_ROW} runs in a row are not valid. Correct the setup before you continue.")
             return 2

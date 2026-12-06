@@ -128,7 +128,7 @@ def _build(launch: LlamaLaunch, log: Path) -> str:
     options = json.dumps([setup.server, setup.args]).encode()
     key = hashlib.sha256(options + b"\0" + recipe).hexdigest()
     with log.open("wb") as output:
-        output.write(f"Setup {setup.name} ({key}) on {launch.remote.ssh}\n".encode())
+        output.write(f"Setup {setup.name} ({key}) on {launch.remote.ssh}\nBuild arguments {shlex.join(setup.args)}\n".encode())
         output.flush()
         command = _ssh(launch.remote, BUILD, key, setup.server, *setup.args, timeout=setup.build_timeout_s)
         result = subprocess.run(command, check=False, input=recipe, stdout=output, stderr=subprocess.STDOUT, timeout=setup.build_timeout_s + 20)
@@ -189,6 +189,9 @@ def _stop(process: subprocess.Popen) -> None:
 @contextmanager
 def llama_endpoint(model: ModelDef, launch: LlamaLaunch) -> Iterator[ModelDef]:
     """Keep the model server and its tunnel open for one benchmark batch."""
+    if not launch.remote.ssh:
+        hint = f"define [remotes.{launch.remote_name}]" if launch.remote_name else "choose a default remote in [llama_defaults] and define it in [remotes]"
+        raise DefinitionError(f"model {model.name}: {hint} in hardware.local.toml. See hardware.example.toml.")
     folder = paths.RUNS / model.name
     folder.mkdir(parents=True, exist_ok=True)
     log_dir = Path(tempfile.mkdtemp(prefix="remote-", dir=folder))

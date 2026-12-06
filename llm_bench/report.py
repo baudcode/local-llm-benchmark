@@ -84,7 +84,7 @@ def report(model: str) -> Path:
     records = [rec for rec in everything if "skipped" not in rec]
     ran = {(rec["task"], agent_of(rec)) for rec in records}
     skipped = {(rec["task"], agent_of(rec)): rec for rec in everything if "skipped" in rec}
-    skipped = {key: rec for key, rec in skipped.items() if key not in ran}
+    skipped = {key: rec for key, rec in skipped.items() if key not in ran or rec.get("skip_kind") == "unavailable"}
     lines = [f"# Results of `{model}`", "", f"Updated: {time.strftime('%Y-%m-%d %H:%M:%S')}. Limit: {MAX_MINUTES_NOTE}. {HEADER_NOTE}", ""]
     lines += [
         "| Task | Topic | Result | Checks | Replies | Prompt tokens | Completion tokens | Time | Stop reason | Finish refused | Cut outputs | Agent |",
@@ -95,13 +95,20 @@ def report(model: str) -> Path:
     lines += running
     lines += [f"| `{task}` | {rec['topic']} | SKIPPED | | | | | | {rec['skipped']} | | | {agent} |" for (task, agent), rec in skipped.items()]
     started = {rec["task"] for rec in records} | {row.split("`")[1] for row in running} | {task for task, _ in skipped}
-    lines += [f"| `{task_id}` | {load_task(task_id).topic} | not run | | | | | | | | | |" for task_id in task_ids("all") if task_id not in started]
+    for task_id in task_ids("all"):
+        if task_id in started:
+            continue
+        task = load_task(task_id)
+        status = "SKIPPED" if task.skip_reason else "not run"
+        lines.append(f"| `{task_id}` | {task.topic} | {status} | | | | | | {task.skip_reason} | | | |")
     lines.append("")
     for agent in sorted({agent_of(rec) for rec in records}):
         lines += [_total_line(agent, [rec for rec in records if agent_of(rec) == agent]), ""]
     if skipped:
-        lines += ["## Tasks that do not fit this model", "", "These tasks were not run. They need more context than the model has, so a run is not a fair test.", ""]
-        lines += [f"- `{task}` ({agent}): {rec['skipped']}" for (task, agent), rec in skipped.items()] + [""]
+        for unavailable, heading in ((False, "Tasks that do not fit this model"), (True, "Tasks skipped for availability")):
+            notes = [f"- `{task}` ({agent}): {rec['skipped']}" for (task, agent), rec in skipped.items() if (rec.get("skip_kind") == "unavailable") == unavailable]
+            if notes:
+                lines += [f"## {heading}", "", *notes, ""]
     lines += ["## By topic", "", "| Topic | Agent | Passed | Runs |", "|---|---|---:|---:|"]
     lines += _topic_rows(records)
     table = out / "RESULTS.md"

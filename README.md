@@ -22,14 +22,14 @@ The suite includes 22 published tasks. Each task below links to the instructions
 ## Features
 
 - **Local models** via OpenAI-compatible servers such as llama.cpp. The built-in coding agent uses Chat Completions and can run shell commands and edit files.
-- **Remote APIs** via configurable OpenAI-compatible endpoints and API keys supplied through environment variables. Use the built-in agent with Chat Completions or Codex with a Responses-compatible endpoint.
+- **Remote APIs** via `llm-bench setup`. Use a Responses endpoint with the built-in agent or Codex CLI. The built-in agent also supports Chat Completions.
 - **Local Codex CLI** with isolated per-run homes and support for an existing Codex login through the harness's local proxy.
 - **Repeatable grading** with isolated agent workspaces, graders kept outside the workspace, and reference solutions that verify each task.
 - **Batch runs and reports** with context-budget checks, configurable time limits, saved transcripts, and Markdown summaries by topic and agent.
 
 ## Quick start
 
-Use Python 3.11 or later. Running agents requires macOS and its `sandbox-exec` utility. Clone under `~/code` so the current sandbox profile hides the task repository from the agent. Individual graders may need additional tools such as `uv`, Rust, or Flutter. The Rust RGB-to-BGR example below requires Cargo.
+Use Python 3.11 or later on macOS or Linux. On Linux, install Bubblewrap (`bwrap`) and use a controller that allows unprivileged user namespaces. On macOS, the harness uses `sandbox-exec`. Clone under `~/code` so that profile hides the task repository from the agent. Individual graders may need additional tools such as `uv`, Rust, or Flutter. The Rust RGB-to-BGR example below requires Cargo. See the [controller setup](docs/cli.md#controller-setup).
 
 ```sh
 mkdir -p ~/code
@@ -47,19 +47,17 @@ python3 -m llm_bench run rust-rgb-to-bgr --model tsundere-12b
 python3 -m llm_bench report --model tsundere-12b
 ```
 
-For a remote API, add a model entry like the following and supply the named environment variable in your shell. Set `context_tokens` to the model's actual context window.
+Register a deployed Responses endpoint with `setup`. Set `BENCH_API_KEY` in your shell if the endpoint requires authentication, and pass the model's context window.
 
-```toml
-[models.remote-example]
-base_url = "https://api.example.com/v1"
-model_id = "provider/model-name"
-api_key_env = "BENCH_API_KEY"
-context_tokens = 32768
+```sh
+python3 -m llm_bench setup remote-example --endpoint https://api.example.com/v1/responses \
+  --model-id provider/model-name --api-key-env BENCH_API_KEY --context-tokens 32768
+python3 -m llm_bench run rust-rgb-to-bgr --model remote-example
 ```
 
-Pass `--model remote-example` to use that entry. To use the local Codex CLI, put `codex` on `PATH` or set `command` under `[agents.codex]` to the native Codex executable. An installation through a wrapper may need the native path because the sandbox supplies its own `PATH`. Select a Codex login entry from `models.toml`, or pass `--agent codex` with a Responses-compatible API model.
+Add `--agent codex` to `setup` to save Codex as the default or add it to `run` to select Codex for that batch. Put `codex` on `PATH` or set `command` under `[agents.codex]` to the native executable. On Linux, add `--no-sandbox` to `run` to execute agent commands directly on the controller, such as inside your own container.
 
-To run the bundled llama.cpp models on another Linux inference machine, set its SSH host, model directory, backend and shared context in `hardware.local.toml`. Keep the model definitions and pinned build in `models.toml`. The benchmark controller currently uses the macOS sandbox.
+To run the bundled llama.cpp models on a Linux inference machine, copy `hardware.example.toml` to `hardware.local.toml` and set your default remote, SSH host, model directory, and backend. Keep the model definitions and pinned builds in `models.toml`. Either controller platform can connect to the same inference machine.
 
 ```bash
 python3 -u -m llm_bench run all --model tsundere-12b-portable --model inkling-2-mini --context-tokens 32768 --runs 3 --quiet
@@ -91,7 +89,7 @@ python3 -m llm_bench run --config config/sol-6-2-codex-2026-12-05.toml
 python3 -m llm_bench publish --config config/sol-6-2-codex-2026-12-05.toml
 ```
 
-Use a fresh checkout for a standalone rerun. The runner appends to `runs/<config_name>/results.jsonl`, and publishing includes the accumulated attempts. See the [experiment commands](docs/cli.md#saved-experiments) for the configuration format.
+Each `run` command is one batch. `publish` uses the newest batch that was made with the settings of the config, so earlier attempts and runs with other limits do not change the page. See the [experiment commands](docs/cli.md#saved-experiments) for the configuration format.
 
 ## Task format
 
@@ -115,6 +113,7 @@ Rules for a task:
 - `human_minutes` is the time that an engineer who knows the stack needs.
 - `outputs` is the list of answer files that the agent must make, relative to the work folder. The agent gets a message when it stops while one of them does not exist. Use `[]` when the task only changes files that exist.
 - `context_files` is the list of work folder files that the model must read and hold together to do the task (rules, code to change). Use `app.zip:path` for a member of a zip. Do not list data files that a program must process.
+- Set `skip_reason` in `task.toml` when an external dependency makes a task temporarily unavailable. `list`, `check`, and `run` show the reason. Remove the key to re-enable the task.
 - A task has nothing that is specific to one model or one agent.
 
 ## Models and agents
@@ -146,7 +145,7 @@ A model of a Codex subscription (for example `gpt-6.2-sol`) uses `codex_login = 
 
 Rules that are the same for each agent:
 
-- Commands run in the macOS sandbox of the harness, which hides `tasks/` and permits writes only to the work folder and tool caches. A run cannot read or write the folders of other runs in `~/.cache/local-llm-bench`. `TMPDIR` is a new folder `/private/tmp/lb-*` for each run, and the harness deletes it when the agent stops. Its path is short because macOS limits a socket path to 104 characters, and torch puts sockets in `TMPDIR`. The commands get only `PATH`, `HOME`, `LANG`, `TERM`, `PUB_CACHE` and `TMPDIR`, and the task Python when it exists. The sandbox of Codex is off, because macOS does not permit a sandbox inside a sandbox.
+- Agent commands run in the controller sandbox. The harness hides the task sources, host credentials, and other runs, and provides a private `TMPDIR` for each run. Pinned task Python environments are available read-only. Codex and its tools use the same outer sandbox. On Linux, shared tool installations are read-only and Flutter tasks get a private SDK cache.
 - The first prompt points to `INSTRUCTION.md` and names the answer files.
 - An agent that stops while an answer file does not exist gets a message. The built-in agent refuses `finish`. Codex gets a maximum of 3 follow-up messages.
 - Codex gets a new home folder for each run, so it has no memory of an earlier run.

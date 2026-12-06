@@ -6,11 +6,14 @@ Configurations are ranked by score. Ties are ordered by config name. Compare sco
 
 | Rank | Config | Model | Agent | Reasoning | Score | Passed runs | Runs not valid | Tasks skipped | Agent time | Prompt tokens | Completion tokens | Output (tok/s) | Decode (tok/s) | Prefill (tok/s) | Last run | Results |
 |---:|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
-| 1 | [`sol-6-2-codex-2026-12-05`](../config/sol-6-2-codex-2026-12-05.toml) | `gpt-6.2-sol` | codex v0.173.0 | default | 100% | 22 of 22 | 0 | 0 of 22 | 21.2 min | 4,122,485 | 32,679 | 25.7 | — | — | 2026-12-05 | [results](results/sol-6-2-codex-2026-12-05.md) |
+| 1 | [`sol-6-2-codex-2026-12-05`](../config/sol-6-2-codex-2026-12-05.toml) | `gpt-6.2-sol` | codex v0.173.0 | default | 100% | 22 of 22 | 0 | 0 of 22 | 21.2 min | 4,122,485 | 32,679 | 25.7 | — | — | 2026-12-05 \* | [results](results/sol-6-2-codex-2026-12-05.md) |
+| 2 | [`tsundere-12b-portable`](../config/tsundere-12b-portable.toml) | `tsundere-12b` | builtin v6 | default | 0% | 0 of 1 | 0 | 0 of 1 | 24.3 min | 136,713 | 34,895 | 23.9 | — | — | 2026-12-06 | [results](results/tsundere-12b-portable.md) |
+
+\* These runs are from before a record stored its batch, so their limits are not verified.
 
 ## How to read this page
 
-- **Score** is the mean pass rate of the tasks. A task with no valid run counts as 0, so a skipped task lowers the score.
+- **Score** is the mean pass rate of available tasks. An available task with no valid run, including a context skip, counts as 0. Tasks skipped for availability are excluded.
 - **Agent time** is the time of the agent in one run, without the preflight and without grading. With more than one run of a task, it is the mean of the valid runs.
 - **Output (tok/s)** divides completion tokens by total agent wall time across valid runs with recorded output and duration. It includes tool calls and API latency.
 - **Decode (tok/s)** and **Prefill (tok/s)** use server timings where available in valid runs, weighted by time in each phase. Prefill counts newly processed prompt tokens. — means unavailable.

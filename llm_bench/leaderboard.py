@@ -14,8 +14,9 @@ from llm_bench.tasks import Task, load_task, task_ids
 
 SUMMARY_START = "<!-- llm-bench-summary "
 SUMMARY_END = " -->"
+NO_BATCH_NOTE = "These runs are from before a record stored its batch, so their limits are not verified."
 READING_NOTES = [
-    "- **Score** is the mean pass rate of the tasks. A task with no valid run counts as 0, so a skipped task lowers the score.",
+    "- **Score** is the mean pass rate of available tasks. An available task with no valid run, including a context skip, counts as 0. Tasks skipped for availability are excluded.",
     "- **Agent time** is the time of the agent in one run, without the preflight and without grading. With more than one run of a task, it is the mean of the valid runs.",
     "- **Output (tok/s)** divides completion tokens by total agent wall time across valid runs with recorded output and duration. It includes tool calls and API latency.",
     "- **Decode (tok/s)** and **Prefill (tok/s)** use server timings where available in valid runs, weighted by time in each phase. Prefill counts newly processed prompt tokens. — means unavailable.",
@@ -31,6 +32,8 @@ class RunRecord:
     passed: bool
     invalid: bool
     agent: str
+    agent_version: str
+    overhead_tokens: int
     reasoning_effort: str | None
     seconds: float
     steps: int
@@ -60,6 +63,7 @@ class TaskRow:
     completion_tokens: float
     max_prompt_tokens: int
     checks: str
+    unavailable_reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -85,6 +89,8 @@ class Summary:
     prompt_tokens: int
     completion_tokens: int
     run_date: str
+    batch: str = ""
+    agent_overhead_tokens: int = 0
     output_tps: float | None = None
     decode_tps: float | None = None
     prefill_tps: float | None = None
@@ -99,6 +105,8 @@ def _run_record(rec: dict[str, object]) -> RunRecord:
         passed=bool(rec["passed"]),
         invalid=bool(rec.get("invalid")),
         agent=f"{agent_of(rec)} v{rec.get('agent_version', 1)}",
+        agent_version=str(rec.get("agent_version", 1)),
+        overhead_tokens=int(rec.get("agent_overhead_tokens", 0)),
         reasoning_effort=rec.get("reasoning_effort"),
         seconds=float(stats["seconds"]),
         steps=int(stats["steps"]),
@@ -129,7 +137,7 @@ def _verdict(runs: int, valid: int, passed: int, skipped: bool) -> str:
     return "partial" if passed else "fail"
 
 
-def _task_row(task: Task, runs: list[RunRecord], skipped: bool) -> TaskRow:
+def _task_row(task: Task, runs: list[RunRecord], skipped: bool, unavailable_reason: str = "") -> TaskRow:
     """Build the row of one task. The numbers are means of the valid runs, or of all runs when none is valid."""
     valid = [run for run in runs if not run.invalid]
     passed = sum(run.passed for run in valid)
@@ -146,11 +154,12 @@ def _task_row(task: Task, runs: list[RunRecord], skipped: bool) -> TaskRow:
         completion_tokens=_mean([run.completion_tokens for run in measured]),
         max_prompt_tokens=max((run.max_prompt_tokens for run in measured), default=0),
         checks=f"{measured[-1].checks_passed}/{measured[-1].checks}" if measured else "",
+        unavailable_reason=unavailable_reason if not runs else "",
     )
 
 
 def _score(rows: list[TaskRow]) -> float:
-    return sum(row.passed / row.valid for row in rows if row.valid) / len(rows)
+    return sum(row.passed / row.valid for row in rows if row.valid) / max(1, sum(not row.unavailable_reason for row in rows))
 
 
 def _date(stamp: str) -> str:
@@ -166,7 +175,7 @@ def _format_rate(rate: float | None) -> str:
     return f"{rate:,.1f}" if rate is not None else "—"
 
 
-def _summary(experiment: Experiment, rows: list[TaskRow], runs: list[RunRecord]) -> Summary:
+def _summary(experiment: Experiment, rows: list[TaskRow], runs: list[RunRecord], batch: str) -> Summary:
     """Build the leaderboard row of a config."""
     model = experiment.model
     valid = [run for run in runs if not run.invalid]
@@ -191,6 +200,8 @@ def _summary(experiment: Experiment, rows: list[TaskRow], runs: list[RunRecord])
         prompt_tokens=sum(run.prompt_tokens for run in runs),
         completion_tokens=sum(run.completion_tokens for run in runs),
         run_date=_date(max(run.stamp for run in runs)),
+        batch=batch,
+        agent_overhead_tokens=max(run.overhead_tokens for run in runs),
         output_tps=_rate(sum(run.completion_tokens for run in with_output), sum(run.seconds for run in with_output)),
         decode_tps=_rate(sum(run.decode_tokens for run in valid), sum(run.decode_ms for run in valid) / 1000),
         prefill_tps=_rate(sum(run.prefill_tokens for run in valid), sum(run.prefill_ms for run in valid) / 1000),
@@ -223,6 +234,8 @@ def _condition_lines(experiment: Experiment, summary: Summary) -> list[str]:
     limits = f"{experiment.max_minutes:g} min"
     if experiment.definitions.agent(model.agent).kind == "builtin":
         limits += f" and {experiment.max_steps} replies"
+    overhead = f"{summary.agent_overhead_tokens:,} tokens" if summary.agent_overhead_tokens else "not recorded"
+    batch = f"`{summary.batch}`" if summary.batch else f"not recorded. {NO_BATCH_NOTE}"
     return [
         "| | |",
         "|---|---|",
@@ -231,11 +244,13 @@ def _condition_lines(experiment: Experiment, summary: Summary) -> list[str]:
         f"| Endpoint | {_endpoint(model)} |",
         f"| Reasoning level | {summary.reasoning_effort} |",
         f"| Agent | {summary.agent} |",
+        f"| Agent overhead | {overhead} |",
         f"| Context | {context} |",
         f"| Tasks | {summary.tasks} |",
         f"| Runs of each task | {experiment.runs} |",
         f"| Limits of one run | {limits} |",
         f"| Date of the last run | {summary.run_date} |",
+        f"| Batch | {batch} |",
     ]
 
 
@@ -267,7 +282,10 @@ def _topic_lines(rows: list[TaskRow]) -> list[str]:
     for row in rows:
         groups[row.topic].append(row)
     lines = ["| Topic | Tasks | Score |", "|---|---:|---:|"]
-    return lines + [f"| {topic} | {len(group)} | {_score(group):.0%} |" for topic, group in sorted(groups.items())]
+    for topic, group in sorted(groups.items()):
+        score = f"{_score(group):.0%}" if any(not row.unavailable_reason for row in group) else "—"
+        lines.append(f"| {topic} | {len(group)} | {score} |")
+    return lines
 
 
 def _page(experiment: Experiment, summary: Summary, rows: list[TaskRow]) -> str:
@@ -288,29 +306,65 @@ def _page(experiment: Experiment, summary: Summary, rows: list[TaskRow]) -> str:
         *map(_task_line, rows),
         "",
     ]
+    unavailable = [f"- `{row.task}`: {row.unavailable_reason}" for row in rows if row.unavailable_reason]
+    if unavailable:
+        lines += ["## Tasks skipped for availability", "", *unavailable, ""]
     lines += ["## By topic", "", *_topic_lines(rows), ""]
     lines += ["## How to read this page", "", *READING_NOTES]
     return "\n".join(lines) + "\n"
 
 
-def _load_records(experiment: Experiment) -> tuple[list[RunRecord], set[str]]:
-    """Read the runs and the skipped task ids of a config from ``runs/``."""
+def _one_batch(experiment: Experiment, records: list[dict[str, object]], batch: str) -> tuple[list[dict[str, object]], str]:
+    """Select the records of one batch that has the settings of the config.
+
+    Args:
+        experiment: The config.
+        records: All lines of ``results.jsonl``.
+        batch: Start stamp of the batch, or an empty string for the newest one.
+
+    Returns:
+        The records of the batch and its stamp. A file that has only records without a batch counts as one batch with an empty stamp.
+
+    Raises:
+        DefinitionError: No batch has the settings of the config, or the given batch is not one of them.
+    """
+    where = f"runs/{experiment.name}/results.jsonl"
+    tagged = [rec for rec in records if rec.get("batch")]
+    if not tagged and not batch:
+        return records, ""
+    stamps = sorted({str(rec["batch"]) for rec in tagged if rec.get("config_digest") == experiment.digest})
+    if batch and batch not in stamps:
+        raise DefinitionError(f"{where} has no batch {batch} with the settings of the config. Batches with these settings: {', '.join(stamps) or 'none'}")
+    if not stamps:
+        other = ", ".join(sorted({str(rec["batch"]) for rec in tagged}))
+        raise DefinitionError(f"{where} has no batch with the settings of the config. Its batches ({other}) had other settings. Run the config again.")
+    stamp = batch or stamps[-1]
+    return [rec for rec in tagged if rec["batch"] == stamp], stamp
+
+
+def _load_records(experiment: Experiment, batch: str) -> tuple[list[RunRecord], dict[str, str], str]:
+    """Read runs, skip records and the stamp of one batch of a config."""
     results = paths.RUNS / experiment.name / "results.jsonl"
     if not results.exists():
         raise DefinitionError(f"{results} does not exist. Run the config first: llm-bench run --config config/{experiment.name}.toml")
-    records = [json.loads(line) for line in results.read_text().splitlines() if line.strip()]
+    records, stamp = _one_batch(experiment, [json.loads(line) for line in results.read_text().splitlines() if line.strip()], batch)
     runs = [_run_record(rec) for rec in records if "skipped" not in rec]
+    versions = sorted({run.agent_version for run in runs} - {experiment.agent_version})
+    if experiment.agent_version and versions:
+        raise DefinitionError(f"{results} has runs with the agent version {', '.join(versions)}, but the config needs version {experiment.agent_version}")
     other = sorted({run.reasoning_effort for run in runs if run.reasoning_effort not in (None, experiment.model.reasoning_effort)})
     if other:
         raise DefinitionError(f"{results} has runs with the reasoning level {', '.join(other)}, which is not the level of the config. Move these records before you publish.")
-    return runs, {str(rec["task"]) for rec in records if "skipped" in rec}
+    skipped = {str(rec["task"]): str(rec["skipped"]) if rec.get("skip_kind") == "unavailable" else "" for rec in records if "skipped" in rec}
+    return runs, skipped, stamp
 
 
-def write_result_page(experiment: Experiment) -> Path:
-    """Write ``docs/results/<config>.md`` from the result records of a config.
+def write_result_page(experiment: Experiment, batch: str = "") -> Path:
+    """Write ``docs/results/<config>.md`` from the result records of one batch of a config.
 
     Args:
         experiment: A config in ``config/``.
+        batch: Start stamp of the batch, or an empty string for the newest batch that has the settings of the config.
 
     Returns:
         Path of the written page.
@@ -320,17 +374,17 @@ def write_result_page(experiment: Experiment) -> Path:
     """
     if experiment.path.resolve().parent != paths.CONFIGS.resolve():
         raise DefinitionError(f"publish needs a config in {paths.CONFIGS}, because the result page links to it")
-    runs, skipped = _load_records(experiment)
+    runs, skipped, stamp = _load_records(experiment, batch)
     by_task: dict[str, list[RunRecord]] = defaultdict(list)
     for run in runs:
         by_task[run.task].append(run)
-    rows = [_task_row(load_task(task_id), by_task[task_id], task_id in skipped) for task_id in task_ids(experiment.tasks)]
+    rows = [_task_row(load_task(task_id), by_task[task_id], task_id in skipped, skipped.get(task_id, "")) for task_id in task_ids(experiment.tasks)]
     counted = [run for row in rows for run in by_task[row.task]]
     if not counted:
         raise DefinitionError(f"runs/{experiment.name}/results.jsonl has no run of a task of the config")
     page = paths.RESULT_PAGES / f"{experiment.name}.md"
     page.parent.mkdir(parents=True, exist_ok=True)
-    page.write_text(_page(experiment, _summary(experiment, rows, counted), rows))
+    page.write_text(_page(experiment, _summary(experiment, rows, counted, stamp), rows))
     return page
 
 
@@ -355,11 +409,12 @@ def read_summary(page: Path) -> Summary:
 
 def _leaderboard_line(rank: int, row: Summary) -> str:
     """Build the leaderboard line of one config."""
+    last_run = row.run_date if row.batch else row.run_date + " \\*"
     return (
         f"| {rank} | [`{row.config}`](../config/{row.config}.toml) | `{row.model_id}` | {row.agent} | {row.reasoning_effort} | {row.score:.0%} "
         f"| {row.passed_runs} of {row.valid_runs} | {row.invalid_runs} | {row.skipped_tasks} of {row.tasks} | {row.agent_seconds / 60:.1f} min "
         f"| {row.prompt_tokens:,} | {row.completion_tokens:,} | {_format_rate(row.output_tps)} | {_format_rate(row.decode_tps)} | {_format_rate(row.prefill_tps)} "
-        f"| {row.run_date} | [results](results/{row.config}.md) |"
+        f"| {last_run} | [results](results/{row.config}.md) |"
     )
 
 
@@ -382,6 +437,7 @@ def write_leaderboard() -> Path:
         *(_leaderboard_line(rank, row) for rank, row in enumerate(rows, 1)),
         "",
     ]
+    lines += [f"\\* {NO_BATCH_NOTE}", ""] if any(not row.batch for row in rows) else []
     lines += ["## How to read this page", "", *READING_NOTES, "- **Config** links to the file that does the same experiment again. **Results** links to the page with each task.", ""]
     lines += [
         "## Add or update a row",
@@ -396,14 +452,15 @@ def write_leaderboard() -> Path:
     return paths.LEADERBOARD
 
 
-def publish(config: Path | None) -> list[Path]:
+def publish(config: Path | None, batch: str = "") -> list[Path]:
     """Write the result page of a config, when one is given, and then the leaderboard.
 
     Args:
         config: A config file in ``config/``, or None to write only the leaderboard.
+        batch: Start stamp of the batch to publish, or an empty string for the newest batch of the config.
 
     Returns:
         Paths of the written files.
     """
-    written = [write_result_page(load_experiment(config))] if config else []
+    written = [write_result_page(load_experiment(config), batch)] if config else []
     return [*written, write_leaderboard()]

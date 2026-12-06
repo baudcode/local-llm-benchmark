@@ -1,8 +1,7 @@
 """Adapter that lets Codex CLI do a task in the harness sandbox.
 
-Codex gets a new home folder for each run, so that no memory of an earlier run
-exists. Its own sandbox is off, because macOS does not permit a sandbox inside
-the harness sandbox.
+Codex gets a new home folder for each run. The harness sandbox supplies the
+isolation for Codex and its tools.
 """
 
 import json
@@ -235,7 +234,7 @@ def call(argv: list[str], space: Workspace, model: ModelDef, home: Path, stream:
     if model.api_key_env:
         env[model.api_key_env] = os.environ.get(model.api_key_env, "")
     with stream.open("ab") as out, (home / "stderr.log").open("ab") as err:
-        proc = subprocess.Popen(sandbox_command(space, argv), cwd=space.workdir, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err, start_new_session=True)
+        proc = subprocess.Popen(sandbox_command(space, argv, agent_home=home), cwd=space.workdir, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err, start_new_session=True)
         reader = threading.Thread(target=pump, args=(proc.stdout, out, progress), daemon=True)
         reader.start()
         try:

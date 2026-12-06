@@ -29,6 +29,7 @@ class Task:
     grade_timeout_s: int
     outputs: tuple[str, ...]
     context_files: tuple[str, ...]
+    skip_reason: str = ""
 
 
 @dataclass
@@ -62,6 +63,7 @@ def load_task(task_id: str) -> Task:
         grade_timeout_s=int(meta.get("grade_timeout_s", 900)),
         outputs=tuple(meta.get("outputs", [])),
         context_files=tuple(meta.get("context_files", [])),
+        skip_reason=meta.get("skip_reason", ""),
     )
 
 
@@ -123,6 +125,9 @@ def _read_checks(result_file: Path) -> dict[str, bool]:
 
 def check(task: Task) -> bool:
     """Prove a task: the start state must fail and the oracle must pass."""
+    if task.skip_reason:
+        print(f"{task.id}: SKIPPED ({task.skip_reason})")
+        return True
     with tempfile.TemporaryDirectory(prefix=f"bench-{task.id}-") as tmp:
         workdir = Path(tmp) / "work"
         workdir.mkdir()

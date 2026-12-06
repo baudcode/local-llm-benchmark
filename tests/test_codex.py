@@ -152,7 +152,7 @@ class EventTest(unittest.TestCase):
         self.assertEqual(codex.describe_event(event), codex.StreamEvent("action", "file change"))
 
 
-@unittest.skipUnless(sandbox_works(), "needs the macOS sandbox")
+@unittest.skipUnless(sandbox_works(), "needs a working controller sandbox")
 class FakeCodexTest(unittest.TestCase):
     """The adapter with a program that writes the events and the session file of a short Codex run."""
 
@@ -160,7 +160,7 @@ class FakeCodexTest(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix="bench-test-")).resolve()
         self.addCleanup(shutil.rmtree, self.root)
         (self.root / "work").mkdir()
-        shutil.copy(FIXTURE, self.root / "rollout.jsonl")
+        shutil.copy(FIXTURE, self.root / "work" / "rollout.jsonl")
         events = [
             {"type": "thread.started"},
             started("/bin/zsh -c 'echo 42 > answer.txt'"),
@@ -170,7 +170,7 @@ class FakeCodexTest(unittest.TestCase):
         script = ["#!/bin/bash", 'if [ "$1" = "--version" ]; then echo "codex-cli 9.9.9"; exit 0; fi']
         script += [f"echo {json.dumps(json.dumps(events[0]))}", f"echo {json.dumps(json.dumps(events[1]))}", "echo 42 > answer.txt"]
         script += [f"echo {json.dumps(json.dumps(event))}" for event in events[2:]]
-        script += ['mkdir -p "$CODEX_HOME/sessions/2026/12/05"', f'cp {self.root / "rollout.jsonl"} "$CODEX_HOME/sessions/2026/12/05/rollout-a.jsonl"']
+        script += ['mkdir -p "$CODEX_HOME/sessions/2026/12/05"', 'cp rollout.jsonl "$CODEX_HOME/sessions/2026/12/05/rollout-a.jsonl"']
         self.program = self.root / "codex"
         self.program.write_text("\n".join(script) + "\n")
         self.program.chmod(0o755)

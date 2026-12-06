@@ -1,0 +1,16 @@
+# Copy this file to hardware.local.toml and set the SSH destination.
+[llama_defaults]
+remote = "gpu-pc"
+# context_tokens = 32768
+
+[remotes.gpu-pc]
+ssh = "user@my-linux-pc"
+port = 8080
+models_dir = "~/models"
+cmake_args = ["-DGGML_CUDA=ON"]
+
+# The separate tsundere-12b-managed profile requires the reference Docker runtime.
+# [remotes.workstation]
+# ssh = "workstation"
+# port = 8080
+# models_dir = "~/.local/share/tsundere-12b"

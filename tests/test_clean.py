@@ -3,6 +3,7 @@
 import io
 import shutil
 import stat
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,7 +11,7 @@ from unittest import mock
 
 from llm_bench import paths
 from llm_bench.clean import clean, human_size
-from llm_bench.sandbox import Workspace, run_bash
+from llm_bench.sandbox import Workspace, run_bash, sandbox_command, sandbox_env
 from tests.helpers import sandbox_works
 
 
@@ -68,7 +69,7 @@ class CleanTest(unittest.TestCase):
         self.assertEqual([human_size(n) for n in (512, 2048, 3 * 1024**3)], ["512 B", "2.0 KB", "3.0 GB"])
 
 
-@unittest.skipUnless(sandbox_works(), "needs the macOS sandbox")
+@unittest.skipUnless(sandbox_works(), "needs a working controller sandbox")
 class RunIsolationTest(unittest.TestCase):
     """A sandboxed command cannot read or write the folders of other runs."""
 
@@ -90,7 +91,10 @@ class RunIsolationTest(unittest.TestCase):
 
     def test_other_run_cannot_be_read(self) -> None:
         self.assertNotIn("secret answer", self.bash(f"cat {self.other / 'answer.txt'}"))
-        self.assertNotIn("[exit code 0]", self.bash(f"ls {self.root / 'model' / 'task'}"))
+        self.assertNotIn("[exit code 0]", self.bash(f"ls {self.other.parent}"))
+        listing = self.bash(f"ls -1 {self.mine.parent.parent}")
+        if "[exit code 0]" in listing:
+            self.assertEqual(listing.splitlines()[0], self.mine.parent.name)
 
     def test_other_run_cannot_be_written(self) -> None:
         self.assertNotIn("[exit code 0]", self.bash(f"echo x > {self.other / 'new.txt'}"))
@@ -98,7 +102,11 @@ class RunIsolationTest(unittest.TestCase):
 
     def test_own_work_folder_and_run_folder_can_be_used(self) -> None:
         home = self.mine.parent / "codex-home-x"
-        self.assertIn("[exit code 0]", self.bash(f"echo 1 > a.txt && cat a.txt && echo 2 > {home / 's.txt'} && ls {home}"))
+        space = Workspace(self.mine)
+        command = sandbox_command(space, ["/bin/bash", "-c", 'echo 1 > a.txt && echo 2 > "$1/s.txt"', "bash", str(home)], agent_home=home)
+        subprocess.run(command, cwd=self.mine, env=sandbox_env(space), check=True, timeout=10)
+        self.assertEqual((self.mine / "a.txt").read_text().strip(), "1")
+        self.assertEqual((home / "s.txt").read_text().strip(), "2")
 
 
 if __name__ == "__main__":

@@ -3,7 +3,9 @@
 import json
 import os
 import re
+import tempfile
 import tomllib
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -11,7 +13,7 @@ from pathlib import Path
 from llm_bench import paths
 
 AGENT_KINDS = ("builtin", "codex")
-MODEL_KEYS = {"base_url", "model_id", "api_key_env", "context_tokens", "agent", "reasoning_effort", "codex_login", "llama"}
+MODEL_KEYS = {"base_url", "model_id", "api_key_env", "context_tokens", "agent", "reasoning_effort", "codex_login", "llama", "api"}
 AGENT_KEYS = {"kind", "command"}
 LAUNCH_KEYS = {"remote", "model_path", "hf_repo", "args", "startup_timeout_s"}
 CONTEXT_FLAGS = {"-c", "--ctx-size"}
@@ -73,6 +75,7 @@ class LlamaLaunch:
     startup_timeout_s: int
     hf_repo: str = ""
     context_tokens: int = 0
+    remote_name: str = ""
 
     def server_args(self) -> tuple[str, ...]:
         """Apply a structured context size, replacing any legacy context flag."""
@@ -104,6 +107,7 @@ class ModelDef:
     codex_login: str = ""
     llama: LlamaLaunch | None = None
     remote_session: str = ""
+    api: str = "chat_completions"
 
     def headers(self) -> dict[str, str]:
         """Return the request headers, with the API key when the definition names one."""
@@ -135,7 +139,7 @@ class Definitions:
     def model(self, name: str) -> ModelDef:
         """Return a model by name."""
         if name not in self.models:
-            raise DefinitionError(f"unknown model {name}. Models in models.toml: {', '.join(sorted(self.models)) or 'none'}")
+            raise DefinitionError(f"unknown model {name}. Configured models: {', '.join(sorted(self.models)) or 'none'}")
         return self.models[name]
 
     def agent(self, name: str) -> AgentDef:
@@ -242,20 +246,20 @@ def _models_path(remote: RemoteDef, value: str) -> str:
     return value
 
 
-def _launch(name: str, table: object, remotes: dict[str, RemoteDef], setups: dict[str, LlamaSetup], defaults: dict[str, object], directory: Path) -> LlamaLaunch:
+def _launch(name: str, table: object, remotes: dict[str, RemoteDef], setups: dict[str, LlamaSetup], defaults: dict[str, object], directory: Path, *, allow_unconfigured_remotes: bool) -> LlamaLaunch:
     where = f"model {name}.llama"
     if not isinstance(table, dict):
         raise DefinitionError(f"{where} must be a table")
     _check_keys(where, table, LAUNCH_KEYS | {"setup", "context_tokens"})
-    remote, setup = table.get("remote", defaults.get("remote")), table.get("setup")
-    if not isinstance(remote, str) or remote not in remotes:
+    remote, setup = table.get("remote", defaults.get("remote", "")), table.get("setup")
+    if not isinstance(remote, str) or (remote not in remotes and not allow_unconfigured_remotes):
         raise DefinitionError(f"{where}: remote must name a table in remotes")
     if not isinstance(setup, str) or setup not in setups:
         raise DefinitionError(f"{where}: build must name a table in llama_builds")
     if ("model_path" in table) == ("hf_repo" in table):
         raise DefinitionError(f"{where}: set exactly one of model_path and hf_repo")
     path = table.get("model_path", "")
-    host = remotes[remote]
+    host = remotes.get(remote, RemoteDef(ssh=""))
     if isinstance(path, str):
         path = _models_path(host, path)
     if "model_path" in table and (not isinstance(path, str) or not path.startswith(("/", "~/")) or "\0" in path):
@@ -271,7 +275,22 @@ def _launch(name: str, table: object, remotes: dict[str, RemoteDef], setups: dic
     build = setups[setup]
     if host.cmake_args and build.script == directory / "llama_setup.sh":
         build = replace(build, args=(*build.args, *host.cmake_args))
-    return LlamaLaunch(host, build, path, tuple(_models_path(host, arg) for arg in args), timeout, hf_repo, context or 0)
+    return LlamaLaunch(host, build, path, tuple(_models_path(host, arg) for arg in args), timeout, hf_repo, context or 0, remote)
+
+
+def responses_base_url(value: str) -> str:
+    """Validate a Responses URL and normalize it to the API base URL."""
+    try:
+        url = urllib.parse.urlsplit(value.strip())
+        if url.scheme not in ("http", "https") or not url.hostname or url.username is not None or url.query or url.fragment:
+            raise ValueError
+        if url.port is not None and url.port == 0:
+            raise ValueError
+        if any(c.isspace() for c in value.strip()):
+            raise ValueError
+    except ValueError as exc:
+        raise DefinitionError("use an HTTP(S) API base URL or a full /responses URL without credentials, query parameters, or a fragment") from exc
+    return url.geturl().rstrip("/").removesuffix("/responses").rstrip("/")
 
 
 def _model(name: str, table: dict[str, object], agents: dict[str, AgentDef], launch: LlamaLaunch | None) -> ModelDef:
@@ -289,9 +308,15 @@ def _model(name: str, table: dict[str, object], agents: dict[str, AgentDef], lau
         raise DefinitionError(f"model {name}: unknown agent {agent}. Agents: {', '.join(sorted(agents))}")
     if login:
         _check_login_model(name, table, agents[agent])
+    api = table.get("api", "chat_completions")
+    if api not in ("chat_completions", "responses"):
+        raise DefinitionError(f"model {name}: api must be chat_completions or responses")
+    base_url = str(table.get("base_url", "")).rstrip("/")
+    if base_url and api == "responses":
+        base_url = responses_base_url(base_url)
     return ModelDef(
         name=name,
-        base_url=str(table.get("base_url", "")).rstrip("/"),
+        base_url=base_url,
         model_id=str(table.get("model_id", name)),
         api_key_env=str(table.get("api_key_env", "")),
         context_tokens=int(table.get("context_tokens", 0)),
@@ -299,16 +324,18 @@ def _model(name: str, table: dict[str, object], agents: dict[str, AgentDef], lau
         reasoning_effort=str(table.get("reasoning_effort", "")),
         codex_login=str(Path(login).expanduser()) if login else "",
         llama=launch,
+        api=api,
     )
 
 
-def parse_definitions(text: str, directory: Path = paths.ROOT, hardware: dict[str, object] | None = None) -> Definitions:
+def parse_definitions(text: str, directory: Path = paths.ROOT, hardware: dict[str, object] | None = None, *, allow_unconfigured_remotes: bool = False) -> Definitions:
     """Parse the text of a definition file.
 
     Args:
         text: TOML text with ``[models.<name>]`` and optional ``[agents.<name>]`` tables.
         directory: Directory containing the definition file and relative setup scripts.
         hardware: Optional machine-specific overrides for the catalog.
+        allow_unconfigured_remotes: Allow listing catalog models before their hosts are configured.
 
     Returns:
         The definitions. The agents ``builtin`` and ``codex`` exist without a table.
@@ -339,7 +366,7 @@ def parse_definitions(text: str, directory: Path = paths.ROOT, hardware: dict[st
             launch_table = {key: table[key] for key in LAUNCH_KEYS | {"context_tokens"} if key in table}
             launch_table["setup"] = table["build"]
             table = {key: value for key, value in table.items() if key not in LAUNCH_KEYS | {"build"}}
-        launch = _launch(name, launch_table, remotes, setups, defaults, directory) if launch_table is not None else None
+        launch = _launch(name, launch_table, remotes, setups, defaults, directory, allow_unconfigured_remotes=allow_unconfigured_remotes) if launch_table is not None else None
         models[name] = _model(name, table, agents, launch)
     return Definitions(models=models, agents=agents)
 
@@ -352,7 +379,7 @@ def _llama_defaults(data: dict[str, object]) -> dict[str, object]:
     return table
 
 
-def load_definitions(*, use_local_hardware: bool = True) -> Definitions:
+def load_definitions(*, use_local_hardware: bool = True, use_local_models: bool = True) -> Definitions:
     """Read the definition file of the benchmark."""
     if not paths.MODELS_FILE.exists():
         raise DefinitionError(f"{paths.MODELS_FILE} does not exist")
@@ -362,7 +389,60 @@ def load_definitions(*, use_local_hardware: bool = True) -> Definitions:
         hardware = tomllib.loads(hardware_file.read_text()) if use_local_hardware and hardware_file.exists() else {}
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise DefinitionError(f"{hardware_file}: {exc}") from exc
-    return parse_definitions(paths.MODELS_FILE.read_text(), directory, hardware)
+    definitions = parse_definitions(paths.MODELS_FILE.read_text(), directory, hardware, allow_unconfigured_remotes=True)
+    if not use_local_models:
+        return definitions
+    models = definitions.models.copy()
+    for profile in sorted((directory / "models.local").glob("*.toml")):
+        try:
+            tables = _tables(tomllib.loads(profile.read_text()), "models")
+            if list(tables) != [profile.stem]:
+                raise DefinitionError(f"expected exactly one model named {profile.stem}")
+            if profile.stem in models:
+                raise DefinitionError(f"model {profile.stem} is already defined in models.toml")
+            table = tables[profile.stem]
+            if "llama" in table or "codex_login" in table:
+                raise DefinitionError("local profiles are for external API endpoints")
+            models[profile.stem] = _model(profile.stem, table, definitions.agents, None)
+        except (OSError, ValueError) as exc:
+            raise DefinitionError(f"{profile}: {exc}") from exc
+    return Definitions(models, definitions.agents)
+
+
+def check_setup_name(name: str) -> None:
+    """Check that the alias is safe for profile and result paths and is available."""
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", name):
+        raise DefinitionError("use letters, digits, underscores, dots, or hyphens in the model alias, starting with a letter, digit, or underscore")
+    if name in load_definitions().models:
+        raise DefinitionError(f"model {name} already exists")
+
+
+def save_responses_model(name: str, endpoint: str, model_id: str, context_tokens: int, api_key_env: str, agent: str = "builtin") -> Path:
+    """Save a local model for a running Responses endpoint."""
+    check_setup_name(name)
+    base_url = responses_base_url(endpoint)
+    _positive_int(f"model {name}: context_tokens", context_tokens)
+    if not model_id.strip():
+        raise DefinitionError("model ID must not be empty")
+    if api_key_env and not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", api_key_env):
+        raise DefinitionError("--api-key-env needs an environment variable name")
+    fields = {"api": "responses", "base_url": base_url, "model_id": model_id, "context_tokens": context_tokens, "agent": agent}
+    if api_key_env:
+        fields["api_key_env"] = api_key_env
+    body = f"[models.{json.dumps(name)}]\n" + "".join(f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in fields.items())
+    directory = paths.MODELS_FILE.parent / "models.local"
+    target = directory / f"{name}.toml"
+    try:
+        directory.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=directory) as tmp:
+            draft = Path(tmp) / target.name
+            draft.write_text(body, encoding="utf-8")
+            os.link(draft, target)
+    except FileExistsError as exc:
+        raise DefinitionError(f"profile already exists: {target}") from exc
+    except OSError as exc:
+        raise DefinitionError(f"could not save {target}: {exc}") from exc
+    return target
 
 
 def server_context(model: ModelDef) -> int:
@@ -378,7 +458,7 @@ def server_context(model: ModelDef) -> int:
         with urllib.request.urlopen(request, timeout=20) as response:
             return int(json.load(response)["data"][0]["meta"]["n_ctx"])
     except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
-        raise DefinitionError(f"model {model.name}: the server gave no context size ({exc}). Set context_tokens in models.toml.") from exc
+        raise DefinitionError(f"model {model.name}: the server gave no context size ({exc}). Set context_tokens in the model profile.") from exc
 
 
 def count_tokens(text: str, model: ModelDef) -> tuple[int, bool]:
@@ -387,6 +467,8 @@ def count_tokens(text: str, model: ModelDef) -> tuple[int, bool]:
     Returns:
         The token count, and True when the server tokenizer gave it.
     """
+    if model.api == "responses" and not model.llama:
+        return len(text) // 3, False
     url = model.base_url.removesuffix("/v1") + "/tokenize"
     request = urllib.request.Request(url, json.dumps({"content": text}).encode(), model.headers())
     try:

@@ -5,7 +5,7 @@ import json
 import shutil
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
@@ -13,14 +13,15 @@ from llm_bench.agents import get_agent
 from llm_bench.agents.base import Agent
 from llm_bench.clean import clean
 from llm_bench.context import measure_context, render_context, write_context_report
-from llm_bench.experiments import DEFAULT_MAX_MINUTES, DEFAULT_MAX_STEPS, DEFAULT_RUNS, load_experiment
+from llm_bench.experiments import DEFAULT_MAX_MINUTES, DEFAULT_MAX_STEPS, DEFAULT_RUNS, batch_digest, load_experiment
 from llm_bench.leaderboard import publish
 from llm_bench.llama import llama_endpoint
 from llm_bench.login_proxy import with_endpoint
-from llm_bench.models import DefinitionError, Definitions, ModelDef, load_definitions
+from llm_bench.models import DefinitionError, Definitions, ModelDef, check_setup_name, load_definitions, save_responses_model
 from llm_bench.report import report
 from llm_bench.runlog import RunLog
 from llm_bench.runs import run_batch
+from llm_bench.sandbox import SandboxError
 from llm_bench.tasks import check, grade, load_task, prepare, task_ids
 from llm_bench.term import Painter, is_terminal, use_color
 
@@ -33,6 +34,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("list", help="Show each task.")
     sub.add_parser("models", help="Show each model and agent of models.toml.")
+    setup = sub.add_parser("setup", help="Register a running Responses API endpoint.")
+    setup.add_argument("model", help="Local model alias.")
+    setup.add_argument("--endpoint", "--base-url", help="API base URL or full /responses URL. Prompts when omitted.")
+    setup.add_argument("--model-id", help="Model ID served by the endpoint. Defaults to the alias.")
+    setup.add_argument("--context-tokens", type=int, default=32768, help="Model context window. Default: 32768.")
+    setup.add_argument("--api-key-env", default="", help="Name of the environment variable holding the API key.")
+    setup.add_argument("--agent", choices=("builtin", "codex"), default="builtin", help="Default agent for this model.")
     sub.add_parser("check", help="Prove a task: the start state fails and the oracle passes.").add_argument("task")
     for name, text in (("prepare", "Copy the start files of a task to a work folder."), ("grade", "Grade a finished work folder.")):
         cmd = sub.add_parser(name, help=text)
@@ -46,6 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--max-steps", type=int, help=f"Default: {DEFAULT_MAX_STEPS}.")
     run.add_argument("--max-minutes", type=float, help=f"Default: {DEFAULT_MAX_MINUTES:g}.")
     run.add_argument("-q", "--quiet", action="store_true", help="Show only problems, the result of each run and the summary.")
+    run.add_argument("--no-sandbox", action="store_true", help="Run without Bubblewrap on a Linux controller.")
     ctx = sub.add_parser("context", help="Write the context need of each task.")
     ctx.add_argument("--model", required=True, help="Model name in models.toml.")
     for cmd in (run, ctx):
@@ -54,6 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("report", help="Write the result table of a model.").add_argument("--model", required=True)
     publish_cmd = sub.add_parser("publish", help="Write the result page of a config to docs/results/, and the leaderboard.")
     publish_cmd.add_argument("--config", type=Path, help="Config file in config/. Without it, only the leaderboard is written.")
+    publish_cmd.add_argument("--batch", default="", help="Start stamp of the batch to publish. Default: the newest batch of the config.")
     clean_cmd = sub.add_parser("clean", help="Delete the work folders of earlier runs. Without --yes, only show them.")
     clean_cmd.add_argument("--model", default="", help="Clean only the work folders of this model.")
     clean_cmd.add_argument("--yes", action="store_true", help="Delete. Without it, the command only shows what it would delete.")
@@ -90,7 +100,9 @@ def show_models() -> int:
         effort = f"  reasoning effort {model.reasoning_effort}" if model.reasoning_effort else ""
         endpoint = model.base_url or f"ChatGPT login of {model.codex_login}"
         if model.llama:
-            endpoint = f"llama.cpp on {model.llama.remote.ssh} ({model.llama.setup.name})"
+            remote = model.llama.remote
+            host = remote.ssh or f"unconfigured remote ({model.llama.remote_name or 'default'})"
+            endpoint = f"llama.cpp on {host} ({model.llama.setup.name})"
         print(f"model {model.name:28} agent {model.agent:10} context {context:16} {endpoint}{effort}")
     for agent in definitions.agents.values():
         print(f"agent {agent.name:28} kind  {agent.kind:10} {agent.command}")
@@ -136,6 +148,7 @@ class BatchPlan:
     runs: int
     max_steps: int
     max_minutes: float
+    agent_version: str = ""
 
 
 def plan_batch(args: argparse.Namespace) -> BatchPlan:
@@ -147,7 +160,7 @@ def plan_batch(args: argparse.Namespace) -> BatchPlan:
         if given:
             raise DefinitionError(f"--config sets the full batch. Remove {', '.join(given)}, or change the config file.")
         experiment = load_experiment(args.config)
-        return BatchPlan(experiment.definitions, [experiment.name], experiment.tasks, experiment.runs, experiment.max_steps, experiment.max_minutes)
+        return BatchPlan(experiment.definitions, [experiment.name], experiment.tasks, experiment.runs, experiment.max_steps, experiment.max_minutes, experiment.agent_version)
     if not args.task or not args.model:
         raise DefinitionError("run needs a task and --model, or --config")
     runs = DEFAULT_RUNS if args.runs is None else args.runs
@@ -156,20 +169,33 @@ def plan_batch(args: argparse.Namespace) -> BatchPlan:
     return BatchPlan(load_definitions(), args.model, args.task, runs, max_steps, max_minutes)
 
 
+def check_agent_version(plan: BatchPlan, agent: Agent) -> None:
+    """Stop when the config names an agent version and a different version is installed."""
+    if plan.agent_version and agent.version() != plan.agent_version:
+        raise DefinitionError(f"the config needs version {plan.agent_version} of the agent {agent.name}, but version {agent.version()} is installed")
+
+
 def run_models(args: argparse.Namespace) -> int:
     """Run the same task batch for each selected model in order."""
+    if args.no_sandbox and not sys.platform.startswith("linux"):
+        raise DefinitionError("--no-sandbox is only available on Linux")
     plan = plan_batch(args)
     selections = [select(plan.definitions, name, args.agent, args.context_tokens) for name in plan.models]
     check_context_override(args.context_tokens, [model for model, _ in selections])
     tasks = [load_task(t) for t in task_ids(plan.tasks) for _ in range(plan.runs)]
+    needs_endpoint = any(not task.skip_reason for task in tasks)
     width = shutil.get_terminal_size().columns if sys.stdout.isatty() else PIPE_WIDTH
     log = RunLog(sys.stdout, Painter(use_color(sys.stdout)), args.quiet, width)
     failed: list[str] = []
     for model, agent in selections:
         try:
-            with endpoint(model) as active:
-                status = run_batch(tasks, active, agent, plan.max_steps, plan.max_minutes, log)
-        except DefinitionError as exc:
+            if needs_endpoint:
+                check_agent_version(plan, agent)
+            kind = plan.definitions.agent(args.agent or model.agent).kind
+            digest = batch_digest(model, kind, task_ids(plan.tasks), plan.runs, plan.max_steps, plan.max_minutes)
+            with endpoint(model) if needs_endpoint else nullcontext(model) as active:
+                status = run_batch(tasks, active, agent, plan.max_steps, plan.max_minutes, log, digest, sandbox=not args.no_sandbox)
+        except (DefinitionError, SandboxError) as exc:
             if len(selections) == 1:
                 raise
             log.problem(f"{model.name}: {exc}")
@@ -185,6 +211,17 @@ def run_models(args: argparse.Namespace) -> int:
 
 def dispatch(args: argparse.Namespace) -> int:
     """Run one command and return the exit code."""
+    if args.command == "setup":
+        url = args.endpoint
+        if url is None:
+            check_setup_name(args.model)
+            try:
+                url = input("Responses API URL: ")
+            except EOFError as exc:
+                raise DefinitionError("pass --endpoint with the Responses API URL") from exc
+        path = save_responses_model(args.model, url, args.model_id if args.model_id is not None else args.model, args.context_tokens, args.api_key_env, args.agent)
+        print(f"Saved {path}")
+        return 0
     if args.command == "models":
         return show_models()
     if args.command == "context":
@@ -195,13 +232,14 @@ def dispatch(args: argparse.Namespace) -> int:
         print(report(load_definitions().model(args.model).name))
         return 0
     if args.command == "publish":
-        print(*publish(args.config), sep="\n")
+        print(*publish(args.config, args.batch), sep="\n")
         return 0
     if args.command == "run":
         return run_models(args)
     if args.command == "list":
         for task in map(load_task, task_ids("all")):
-            print(f"{task.id:34} {task.topic:14} {task.human_minutes:4} min  {task.title}")
+            status = f" [SKIPPED: {task.skip_reason}]" if task.skip_reason else ""
+            print(f"{task.id:34} {task.topic:14} {task.human_minutes:4} min  {task.title}{status}")
         return 0
     if args.command == "check":
         results = [check(load_task(task_id)) for task_id in task_ids(args.task)]
@@ -221,5 +259,5 @@ def main() -> int:
     args = build_parser().parse_args()
     try:
         return dispatch(args)
-    except DefinitionError as exc:
+    except (DefinitionError, SandboxError) as exc:
         raise SystemExit(f"error: {exc}") from exc

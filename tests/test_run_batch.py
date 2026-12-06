@@ -22,7 +22,7 @@ PREFLIGHT = tool_reply("bash", {"command": "echo ok"}, 100)
 SOLVE = [tool_reply("bash", {"command": "echo 42 > answer.txt"}, 700), tool_reply("finish", {}, 900)]
 
 
-@unittest.skipUnless(sandbox_works(), "needs the macOS sandbox")
+@unittest.skipUnless(sandbox_works(), "needs a working controller sandbox")
 class RunBatchTest(unittest.TestCase):
     """A batch with a local endpoint that gives fixed replies."""
 
@@ -83,6 +83,18 @@ class RunBatchTest(unittest.TestCase):
             position = found
         record = json.loads((self.root / "runs" / "fake" / "results.jsonl").read_text())
         self.assertEqual((record["agent_name"], record["passed"], record["invalid"]), ("builtin", True, ""))
+        self.assertRegex(record["batch"], r"^\d{8}-\d{6}$")
+        self.assertEqual((record["config_digest"], record["max_minutes"], record["max_steps"]), ("", 10, 40))
+        self.assertGreater(record["agent_overhead_tokens"], 0)
+
+    def test_skip_record_has_the_batch_of_the_command(self) -> None:
+        endpoint = Endpoint([PREFLIGHT], 1000)
+        self.addCleanup(endpoint.close)
+        self.assertEqual(run_batch([load_task("mini")], endpoint.model, self.agent, 40, 10, RunLog(self.out, Painter(False), True, width=200), "abc123"), 0)
+        record = json.loads((self.root / "runs" / "fake" / "results.jsonl").read_text())
+        self.assertIn("skipped", record)
+        self.assertRegex(record["batch"], r"^\d{8}-\d{6}$")
+        self.assertEqual(record["config_digest"], "abc123")
 
     def test_task_that_does_not_fit_is_skipped_with_a_reason(self) -> None:
         self.assertEqual(self.batch([PREFLIGHT], 1000), 0)
@@ -90,6 +102,17 @@ class RunBatchTest(unittest.TestCase):
         self.assertIn("– mini: SKIPPED (needs ", text)
         self.assertIn("the model has 1,000)", text)
         self.assertNotIn("work folder", text)
+
+    def test_unavailable_task_skips_preflight_and_records_the_reason(self) -> None:
+        task_file = self.root / "tasks" / "mini" / "task.toml"
+        task_file.write_text(TASK_TOML + 'skip_reason = "dataset download blocked"\n')
+        with mock.patch("llm_bench.runs.server_context") as context, mock.patch("llm_bench.runs.preflight") as preflight:
+            self.assertEqual(self.batch([], 0), 0)
+        context.assert_not_called()
+        preflight.assert_not_called()
+        record = json.loads((self.root / "runs" / "fake" / "results.jsonl").read_text())
+        self.assertEqual((record["skip_kind"], record["skipped"]), ("unavailable", "dataset download blocked"))
+        self.assertFalse((self.root / "cache" / "fake").exists())
 
     def test_quiet_shows_the_header_the_result_and_the_summary(self) -> None:
         self.assertEqual(self.batch([PREFLIGHT, *SOLVE], 32768, quiet=True), 0)

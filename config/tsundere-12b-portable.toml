@@ -1,0 +1,17 @@
+# On workstation, start config/tsundere-12b-portable.sh with the extracted
+# llama-b12977-bin-ubuntu-cuda-12.8-x64.tar.gz release from upstream.
+# Archive SHA256: 894a5a682bf6dd95782b2f3225da8eb042ec99dc1d934b0d6d8ac1088a2b9ef9
+# UltimateIntent GGUF SHA256: 41be3c9eddef219fe431bea5832d3bac9b76c0875a23f794afc6277348332624
+[run]
+description = "One-task live Linux controller smoke test on workstation (GeForce RTX 5070 Ti, Bubblewrap, Rust 1.91.1). Uses the portable profile's UltimateIntent TSUNDERE-12B Q4_K_M weights, upstream llama.cpp b12977 CUDA 12.8 release, and launch flags. A second model server was resident on the same GPU. The final in-flight reply continued past the configured 20-minute limit because the agent checks its deadline between replies."
+tasks = "rust-rgb-to-bgr"
+runs = 1
+max_minutes = 20
+max_steps = 80
+agent_version = "6"
+
+[models.tsundere-12b-portable]
+base_url = "http://127.0.0.1:8083/v1"
+model_id = "tsundere-12b"
+context_tokens = 32768
+agent = "builtin"

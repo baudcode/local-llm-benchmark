@@ -1,12 +1,14 @@
-"""Work folder of a run and the macOS sandbox for the commands of an agent.
+"""Work folder and platform sandbox for the commands of an agent.
 
 The sandbox permits writes only to the work folder and tool caches, and it
 hides the benchmark answers and the secrets of the user.
 """
 
 import os
+import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,10 +16,11 @@ from pathlib import Path
 from llm_bench import paths
 
 HOME = Path.home()
+FLUTTER_ROOT = HOME / "code/flutter/flutter"
 TOOL_PATH = ":".join(
     [
         str(HOME / ".cargo/bin"),
-        str(HOME / "code/flutter/flutter/bin"),
+        str(FLUTTER_ROOT / "bin"),
         str(HOME / ".local/bin"),
         "/opt/homebrew/bin",
         "/usr/local/bin",
@@ -46,8 +49,37 @@ WRITABLE = [
 SECRET = [".ssh", ".aws", ".codex", ".codex-personal", ".claude", ".config/gh", ".netrc", ".docker", ".kube", "Library/Keychains"]
 MAX_OUTPUT_CHARS = 16000
 STOP_GRACE_S = 5
-RUN_TMP_PARENT = Path("/private/tmp")
+RUN_TMP_PARENT = Path("/private/tmp" if sys.platform == "darwin" else "/tmp")
 CUT_MARK = "\n<<< TOOL NOTE: the output was too long, "
+LINUX_SYSTEM_DIRS = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32")
+LINUX_CONFIG = (
+    "alternatives",
+    "ld.so.cache",
+    "hosts",
+    "resolv.conf",
+    "nsswitch.conf",
+    "passwd",
+    "group",
+    "localtime",
+    "os-release",
+    "ssl/certs",
+    "pki/tls/certs",
+    "pki/ca-trust/extracted",
+)
+LINUX_TOOLS = (
+    HOME / ".cargo/bin",
+    HOME / ".rustup/toolchains",
+    HOME / ".rustup/settings.toml",
+    HOME / ".local/bin",
+    HOME / ".local/share/uv/python",
+    HOME / ".pub-cache/hosted",
+    HOME / ".pub-cache/hosted-hashes",
+    FLUTTER_ROOT,
+)
+
+
+class SandboxError(RuntimeError):
+    """The controller could not start a supported sandbox."""
 
 
 @dataclass
@@ -58,6 +90,8 @@ class Workspace:
     env_dir: Path | None = None
     outputs: tuple[str, ...] = ()
     tmp_dir: Path | None = None
+    flutter_cache: Path | None = None
+    sandbox: bool = True
 
     def missing_outputs(self) -> list[str]:
         """Return the declared answer files that do not exist."""
@@ -112,14 +146,113 @@ def sandbox_env(space: Workspace) -> dict[str, str]:
     env = base_env()
     if space.tmp_dir:
         env["TMPDIR"] = str(space.tmp_dir)
+        if sys.platform.startswith("linux"):
+            env["XDG_CACHE_HOME"] = str(space.tmp_dir / "cache")
+            env["CARGO_HOME"] = str(space.tmp_dir / "cargo")
+    if sys.platform.startswith("linux"):
+        env["SHELL"] = "/bin/bash"
     if space.env_dir:
         env |= {"PATH": f"{space.env_dir / 'bin'}:{TOOL_PATH}", "VIRTUAL_ENV": str(space.env_dir), "PYTHONDONTWRITEBYTECODE": "1"}
     return env
 
 
-def sandbox_command(space: Workspace, argv: list[str]) -> list[str]:
+def sandbox_backend(enabled: bool = True) -> str:
+    """Return the program that isolates agent commands on this controller."""
+    if sys.platform == "darwin":
+        return "sandbox-exec"
+    if sys.platform.startswith("linux"):
+        return "bubblewrap" if enabled else "none"
+    raise SandboxError(f"agent runs require macOS or Linux (found {sys.platform})")
+
+
+def _linux_command(space: Workspace, argv: list[str], agent_home: Path | None) -> list[str]:
+    """Construct an allowlisted mount namespace with the host's network."""
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        raise SandboxError("Linux agent runs require Bubblewrap (bwrap) on PATH")
+    command = [
+        bwrap,
+        "--unshare-user",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--cap-drop",
+        "ALL",
+        "--new-session",
+        "--die-with-parent",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--tmpfs",
+        "/dev/shm",
+        "--tmpfs",
+        "/tmp",
+        "--tmpfs",
+        "/var/tmp",
+        "--dir",
+        str(HOME),
+    ]
+    for name in LINUX_SYSTEM_DIRS:
+        path = Path(name)
+        if path.is_symlink():
+            command += ["--symlink", os.readlink(path), name]
+        else:
+            command += ["--ro-bind-try", name, name]
+    for path in (*(Path("/etc") / name for name in LINUX_CONFIG), *LINUX_TOOLS):
+        command += ["--ro-bind-try", str(path), str(path)]
+    for private in (paths.ROOT.resolve(), paths.WORK_ROOT.resolve()):
+        if any(private.is_relative_to(Path(root)) for root in (*LINUX_SYSTEM_DIRS, *LINUX_TOOLS)):
+            command += ["--tmpfs", str(private)]
+    program = Path(argv[0])
+    if program.is_absolute() and program.is_file() and not any(program.is_relative_to(Path(root)) for root in LINUX_SYSTEM_DIRS):
+        program = program.resolve()
+        command += ["--ro-bind", str(program), str(program)]
+        argv = [str(program), *argv[1:]]
+    if space.env_dir:
+        command += ["--ro-bind", str(space.env_dir), str(space.env_dir)]
+    if space.flutter_cache:
+        command += ["--bind", str(space.flutter_cache), str(FLUTTER_ROOT / "bin/cache")]
+    for writable in (space.tmp_dir, space.workdir, agent_home):
+        if writable:
+            command += ["--bind", str(writable), str(writable)]
+    return [*command, "--chdir", str(space.workdir), "--", *argv]
+
+
+def sandbox_command(space: Workspace, argv: list[str], *, agent_home: Path | None = None) -> list[str]:
     """Put a command line into the sandbox of a work folder."""
-    return ["/usr/bin/sandbox-exec", "-p", sandbox_profile(space), *argv]
+    backend = sandbox_backend(space.sandbox)
+    if backend == "none":
+        return argv
+    if backend == "sandbox-exec":
+        return ["/usr/bin/sandbox-exec", "-p", sandbox_profile(space), *argv]
+    return _linux_command(space, argv, agent_home)
+
+
+def stage_flutter_cache(tmp: Path) -> Path | None:
+    """Give Flutter tasks a private writable copy of the prewarmed SDK cache on Linux."""
+    if not sys.platform.startswith("linux"):
+        return None
+    source = FLUTTER_ROOT / "bin/cache"
+    if not source.is_dir():
+        raise SandboxError(f"Flutter tasks need a prewarmed Flutter SDK at {FLUTTER_ROOT}")
+    cache = tmp / "flutter-cache"
+    copy = subprocess.run(["cp", "--archive", "--reflink=auto", str(source), str(cache)], capture_output=True, text=True, check=False)
+    if copy.returncode:
+        raise SandboxError(f"could not copy the Flutter SDK cache: {copy.stderr.strip()}")
+    return cache
+
+
+def sandbox_problem(enabled: bool = True) -> str:
+    """Check that the configured sandbox can start and write to a work folder."""
+    with tempfile.TemporaryDirectory(prefix="lb-probe-", dir=RUN_TMP_PARENT) as tmp:
+        space = Workspace(Path(tmp).resolve(), sandbox=enabled)
+        try:
+            result = run_bash("touch probe.txt", space, 10)
+        except (OSError, SandboxError) as exc:
+            return str(exc)
+        if not (space.workdir / "probe.txt").exists() or not result.endswith("[exit code 0]"):
+            return f"could not start a writable work folder ({sandbox_backend(enabled)}): {result.strip()}"
+    return ""
 
 
 def stop_group(proc: subprocess.Popen[bytes]) -> None:
@@ -139,8 +272,13 @@ def run_bash(command: str, space: Workspace, timeout_s: int) -> str:
     """Run one shell command in the sandbox and return its trimmed output."""
     cmd = sandbox_command(space, ["/bin/bash", "-c", command])
     try:
-        proc = subprocess.run(cmd, cwd=space.workdir, env=sandbox_env(space), capture_output=True, text=True, errors="replace", timeout=timeout_s, stdin=subprocess.DEVNULL)
-        text = proc.stdout + proc.stderr + f"\n[exit code {proc.returncode}]"
+        with subprocess.Popen(cmd, cwd=space.workdir, env=sandbox_env(space), stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, start_new_session=True) as proc:
+            try:
+                stdout, stderr = proc.communicate(timeout=timeout_s)
+            except subprocess.TimeoutExpired:
+                stop_group(proc)
+                raise
+        text = (stdout + stderr).decode(errors="replace") + f"\n[exit code {proc.returncode}]"
     except subprocess.TimeoutExpired as exc:
         partial = (exc.stdout or b"").decode(errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
         text = partial + f"\n[time limit of {timeout_s} s reached, command stopped]"

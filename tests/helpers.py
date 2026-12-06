@@ -1,19 +1,16 @@
 """Helpers that more than one test module uses."""
 
 import json
-import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from llm_bench.models import ModelDef
+from llm_bench.sandbox import sandbox_problem
 
 
 def sandbox_works() -> bool:
-    """Return True when this process can start the macOS sandbox."""
-    try:
-        return subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"], capture_output=True).returncode == 0
-    except OSError:
-        return False
+    """Return True when this process can start the controller's sandbox."""
+    return not sandbox_problem()
 
 
 def tool_reply(name: str, args: dict[str, object], prompt_tokens: int) -> dict[str, object]:

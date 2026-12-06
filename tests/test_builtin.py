@@ -1,6 +1,7 @@
 """Tests of the built-in agent with a local endpoint that gives fixed replies."""
 
 import dataclasses
+import json
 import shutil
 import tempfile
 import unittest
@@ -88,6 +89,31 @@ class RunTest(unittest.TestCase):
                 ("outcome", "finished", True),
             ],
         )
+
+    def test_responses_round_trips_tool_calls_and_usage(self) -> None:
+        replies = []
+        for call_id, name, args in (
+            ("call_1", "write_file", {"path": "answer.txt", "content": "42"}),
+            ("call_2", "finish", {}),
+        ):
+            replies.append({
+                "output": [{"type": "function_call", "id": f"fc_{call_id}", "call_id": call_id, "name": name, "arguments": json.dumps(args)}],
+                "usage": {"input_tokens": 400, "output_tokens": 20},
+            })
+        endpoint = Endpoint(replies)
+        self.addCleanup(endpoint.close)
+        model = dataclasses.replace(endpoint.model, api="responses", reasoning_effort="low")
+        agent = builtin.BuiltinAgent(AgentDef(name="builtin", kind="builtin"))
+        stats = agent.run(self.space, model, self.limits, self.root / "transcript.jsonl", Recorder())
+
+        self.assertEqual(stats.stop_reason, "finish")
+        self.assertEqual((stats.prompt_tokens, stats.completion_tokens), (800, 40))
+        self.assertEqual((self.root / "answer.txt").read_text(), "42")
+        self.assertEqual(endpoint.requests[0]["reasoning"], {"effort": "low"})
+        self.assertEqual(endpoint.requests[0]["tools"][0]["name"], "bash")
+        call, result = endpoint.requests[1]["input"][-2:]
+        self.assertEqual((call["type"], call["call_id"]), ("function_call", "call_1"))
+        self.assertEqual(result, {"type": "function_call_output", "call_id": "call_1", "output": "wrote 2 characters to answer.txt"})
 
     def test_run_collects_server_timings_when_available(self) -> None:
         replies = [

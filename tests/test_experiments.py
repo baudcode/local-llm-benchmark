@@ -70,6 +70,20 @@ class ExperimentTest(unittest.TestCase):
         experiment = experiments.load_experiment(self.config(MODEL + '[agents.codex]\nkind = "codex"\ncommand = "/usr/bin/codex"\n'))
         self.assertEqual(experiment.definitions.agent("codex").command, "/usr/bin/codex")
 
+    def test_agent_version(self) -> None:
+        self.assertEqual(experiments.load_experiment(self.config(MODEL)).agent_version, "")
+        self.assertEqual(experiments.load_experiment(self.config('[run]\nagent_version = "0.173.0"\n' + MODEL)).agent_version, "0.173.0")
+
+    def test_digest_changes_only_with_a_setting_that_changes_the_results(self) -> None:
+        base = '[run]\ntasks = "t1,t2"\n'
+        digest = experiments.load_experiment(self.config(base + MODEL)).digest
+        self.assertRegex(digest, "^[0-9a-f]{12}$")
+        self.assertEqual(experiments.load_experiment(self.config(base + 'description = "new text"\nagent_version = "6"\n' + MODEL)).digest, digest)
+        for change in ("max_minutes = 5\n", "runs = 2\n", "max_steps = 40\n"):
+            self.assertNotEqual(experiments.load_experiment(self.config(base + change + MODEL)).digest, digest, change)
+        self.assertNotEqual(experiments.load_experiment(self.config('[run]\ntasks = "t1"\n' + MODEL)).digest, digest)
+        self.assertNotEqual(experiments.load_experiment(self.config(base + MODEL + 'reasoning_effort = "high"\n')).digest, digest)
+
 
 class PlanTest(unittest.TestCase):
     """The batch of a `run` command, from a config or from the options."""
@@ -99,6 +113,26 @@ class PlanTest(unittest.TestCase):
     def test_options_without_config(self) -> None:
         plan = self.plan("t1", "--model", "exp", "--max-minutes", "3")
         self.assertEqual((plan.models, plan.tasks, plan.runs, plan.max_steps, plan.max_minutes), (["exp"], "t1", 1, 80, 3.0))
+
+    def test_agent_version_of_the_config_must_be_installed(self) -> None:
+        (self.root / "exp.toml").write_text('[run]\nagent_version = "5"\n' + MODEL)
+        plan = self.plan("--config", str(self.root / "exp.toml"))
+        agent = mock.Mock(version=mock.Mock(return_value="6"))
+        agent.name = "builtin"
+        with self.assertRaisesRegex(DefinitionError, "needs version 5 of the agent builtin, but version 6 is installed"):
+            cli.check_agent_version(plan, agent)
+        cli.check_agent_version(cli.BatchPlan(plan.definitions, plan.models, plan.tasks, 1, 80, 20.0, "6"), agent)
+        cli.check_agent_version(cli.BatchPlan(plan.definitions, plan.models, plan.tasks, 1, 80, 20.0), agent)
+
+    def test_run_gives_the_batch_the_digest_of_the_config(self) -> None:
+        config = self.root / "exp.toml"
+        config.write_text('[run]\ntasks = "t1"\nmax_minutes = 5\n' + MODEL)
+        args = cli.build_parser().parse_args(["run", "--config", str(config), "-q"])
+        task = mock.Mock(id="t1", skip_reason="")
+        with mock.patch.object(cli, "run_batch", return_value=0) as run, mock.patch.object(cli, "load_task", return_value=task):
+            self.assertEqual(cli.run_models(args), 0)
+        self.assertEqual(run.call_args.args[0], [task])
+        self.assertEqual(run.call_args.args[-1], experiments.load_experiment(config).digest)
 
     def test_task_and_model_are_necessary_without_config(self) -> None:
         with self.assertRaisesRegex(DefinitionError, "or --config"):

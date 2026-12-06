@@ -57,6 +57,25 @@ context_tokens = 65536
 
 
 class LlamaTest(unittest.TestCase):
+    def test_catalog_loads_before_hardware_is_configured(self) -> None:
+        catalog = CATALOG.replace(
+            'remote = "pc"\ncontext_tokens = 32768\n\n[remotes.pc]\nssh = "gpu-login"\ncmake_args = ["-DGGML_CUDA=ON"]',
+            "context_tokens = 32768",
+        )
+        catalog += '\n[models.external]\nbase_url = "https://example.com/v1"\n'
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(llama, "_build") as build:
+            path = Path(tmp) / "models.toml"
+            path.write_text(catalog)
+            with mock.patch.object(paths, "MODELS_FILE", path):
+                defs = load_definitions()
+                self.assertEqual(defs.model("external").base_url, "https://example.com/v1")
+                model = defs.model("first")
+                with self.assertRaisesRegex(DefinitionError, "hardware.local.toml"), llama.llama_endpoint(model, model.llama):
+                    self.fail("a catalog model without hardware should not launch")
+                path.with_name("hardware.local.toml").write_text('[llama_defaults]\nremote = "mine"\n[remotes.mine]\nssh = "my-server"\n')
+                self.assertEqual(load_definitions().model("first").llama.remote.ssh, "my-server")
+        build.assert_not_called()
+
     def test_local_hardware_changes_both_models_without_changing_the_build_pin(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "models.toml"
@@ -168,7 +187,7 @@ class LlamaTest(unittest.TestCase):
         output = io.StringIO()
         with (
             mock.patch.object(cli, "load_definitions", return_value=parse_definitions(config)),
-            mock.patch.object(cli, "load_task") as load,
+            mock.patch.object(cli, "load_task", return_value=mock.Mock(skip_reason="")) as load,
             mock.patch.object(cli, "endpoint", endpoint),
             mock.patch.object(cli, "run_batch", side_effect=[2, 0]) as run,
             redirect_stdout(output),

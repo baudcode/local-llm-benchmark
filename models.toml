@@ -11,15 +11,7 @@
 #   build           managed llama.cpp build name, in place of base_url; see docs/cli.md#managed-remote-llamacpp
 
 [llama_defaults]
-remote = "gpu-pc"
 context_tokens = 32768
-
-# Override these machine settings in hardware.local.toml.
-[remotes.gpu-pc]
-ssh = "gpu-bench"
-port = 8080
-models_dir = "~/models"
-cmake_args = ["-DGGML_CUDA=ON"]
 
 # Includes Qwen4 (#33626) and Inkling 2 Mini (#32694).
 [llama_builds.b12977]
@@ -29,11 +21,7 @@ args = ["-DLLAMA_OPENSSL=ON"]
 [models.tsundere-12b]
 base_url = "http://127.0.0.1:8082/v1"
 
-# Existing b12844 CUDA runtime and Q4_K_M weights on workstation.
-[remotes.workstation]
-ssh = "workstation"
-port = 8080
-
+# Reference runtime; configure [remotes.workstation] in hardware.local.toml to use it.
 [llama_builds.b12844-workstation]
 script = "config/tsundere_setup.sh"
 
@@ -41,7 +29,7 @@ script = "config/tsundere_setup.sh"
 model_id = "tsundere-12b"
 remote = "workstation"
 build = "b12844-workstation"
-model_path = "~/.local/share/tsundere-12b/TSUNDERE-12B-q4_k_m.gguf"
+model_path = "{models_dir}/TSUNDERE-12B-q4_k_m.gguf"
 args = [
     "--cors-origins", "localhost", "-ngl", "99", "--fit", "off", "-fa", "on",
     "-np", "1", "-ub", "256", "-ctk", "q8_0", "-ctv", "q8_0",

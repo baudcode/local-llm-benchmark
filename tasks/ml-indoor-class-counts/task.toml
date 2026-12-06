@@ -4,3 +4,4 @@ human_minutes = 10
 grade_timeout_s = 60
 outputs = ["result.json"]
 context_files = []
+skip_reason = "Zenodo is returning HTTP 403 for the Indoor Object Detection Dataset archive on the benchmark workstation."

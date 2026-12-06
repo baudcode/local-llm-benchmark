@@ -83,7 +83,7 @@ Output is one line for each task. For a broken task, the grader results follow a
 yaml-replicas: null=fail oracle=pass -> OK
 ```
 
-Exit code: 0 when all tasks are `OK`, 1 when one or more are `BROKEN`.
+Exit code: 0 when all available tasks are `OK`, 1 when one or more are `BROKEN`. Tasks with `skip_reason` are reported as `SKIPPED` without executing the grader or oracle.
 
 A model run counts only for a task that prints `OK`. The first check of a task with a `uv` project in `tests/` also builds the grader environment, which `run` needs.
 
@@ -172,7 +172,7 @@ Sequence:
 
 1. **Context size.** Managed llama.cpp verifies its configured size against the server. External endpoints use their model definition or the server's reported context.
 2. **Preflight.** The agent must get a tool call from the endpoint, the sandbox must permit writes to a work folder, and the Python environment of each task must exist. With a problem, no run starts.
-3. **For each task:** if it needs more context than the model has, it is recorded as SKIPPED. If not, the agent does it in a new work folder, and the grader grades the result.
+3. **For each task:** if it has a `skip_reason` or needs more context than the model has, the runner records a skip. For other tasks, the agent works in a new folder and the grader grades the result.
 4. **Stop rule.** The command stops after two INVALID runs in a row.
 
 Output. Each line appears immediately, so you can see where the run is:
@@ -244,7 +244,7 @@ Results of one run:
 | `PASS` | The grader exit code is 0 and all checks are true |
 | `fail` | The run is valid, but the grader did not pass |
 | `INVALID (<reason>)` | The run does not measure the model. It is not in the totals |
-| `SKIPPED (<reason>)` | The task does not fit the context of the model. No run was made |
+| `SKIPPED (<reason>)` | The task is unavailable or exceeds the model's context. Availability skips are excluded from the leaderboard score |
 
 A run is INVALID when the endpoint returned errors, the agent program stopped with an error, the model gave no reply, the prompt reached 95% of the context, or the grader reached its time limit.
 
@@ -269,12 +269,18 @@ Do not start two `run` commands for the same local server at the same time. The 
 
 ```sh
 llm-bench run --config config/<config_name>.toml
-llm-bench publish --config config/<config_name>.toml
+llm-bench publish --config config/<config_name>.toml [--batch <stamp>]
 ```
 
-A saved experiment contains one `[models.<config_name>]` definition and a `[run]` table. Use `tasks` for a comma-separated list of task IDs, `runs` for attempts per task, `max_minutes` for the agent time limit, and `max_steps` for the built-in agent's reply limit. Use an explicit task list to keep the workload fixed when new tasks are added. See the [reference config](../config/sol-6-2-codex-2026-12-05.toml).
+A saved experiment contains one `[models.<config_name>]` definition and a `[run]` table. Use `tasks` for a comma-separated list of task IDs, `runs` for attempts per task, `max_minutes` for the agent time limit, and `max_steps` for the built-in agent's reply limit. Use an explicit task list to keep the workload fixed when new tasks are added. Set `agent_version` to make `run` stop when a different version of the agent program is installed, and to make `publish` refuse runs of a different version. See the [reference config](../config/sol-6-2-codex-2026-12-05.toml).
 
-`run --config` appends to `runs/<config_name>/results.jsonl`. Start in a fresh checkout to measure a standalone rerun. `publish --config` writes `docs/results/<config_name>.md` and rebuilds [the leaderboard](leaderboard.md). Run `publish` on its own to rebuild the leaderboard from existing result pages.
+`run --config` appends to `runs/<config_name>/results.jsonl`. Each `run` command is one batch. Each record stores the start stamp of its batch (`batch`), the limits of the run, and `config_digest`: a hash of the settings that change the results. These are the model ID, the endpoint, the context size, the reasoning level, the agent kind, the task list, the number of runs and the limits. The description and `agent_version` are not in the hash.
+
+`publish --config` writes `docs/results/<config_name>.md` from one batch and rebuilds [the leaderboard](leaderboard.md). It uses the newest batch whose digest agrees with the config, so earlier batches and runs with other settings do not change the page. `--batch <stamp>` selects an earlier batch with the same digest. If no batch agrees with the config, `publish` stops with an error: run the config again. A batch that stopped early shows its missing tasks as `not run`, and they count as 0 in the score. Run `publish` on its own to rebuild the leaderboard from existing result pages.
+
+A result file that has only records from before the batch fields existed is published as one batch. Its page and its leaderboard row say that the limits are not verified.
+
+The result page shows the agent overhead of the batch: the tokens that the agent sends before the task. The path of the agent program is specific to a machine and comes from `models.toml`, so this number shows when the program was not the same. For example, a wrapper that adds tools has a larger overhead.
 
 ### `report`
 
@@ -352,14 +358,21 @@ The table name of a model is also its folder name in `runs/`. To compare two rea
 
 ## Managed remote llama.cpp
 
-Use a macOS controller for the benchmark sandbox and a Linux inference machine reachable over SSH. The inference machine needs key-based SSH authentication with TCP forwarding, Bash 4.3+, GNU `timeout`, `flock`, and the build tools for its backend. The bundled build recipe uses Git, CMake and a C++ toolchain. Hugging Face downloads also need HTTPS support in llama.cpp.
+Use a macOS or Linux controller and a Linux inference machine reachable over SSH. The inference machine needs key-based SSH authentication with TCP forwarding, Bash 4.3+, GNU `timeout`, `flock`, and the build tools for its backend. The bundled build recipe uses Git, CMake and a C++ toolchain. Hugging Face downloads also need HTTPS support in llama.cpp.
 
 ### Run the catalog on your hardware
 
-Create `hardware.local.toml` beside `models.toml`. This file is Git-ignored and can contain just the settings you want to override.
+Copy the [hardware template](../hardware.example.toml) to `hardware.local.toml` beside `models.toml`, then edit the SSH destination and backend.
+
+```sh
+cp hardware.example.toml hardware.local.toml
+```
+
+`models.toml` holds the shared model definitions, pinned builds, and benchmark defaults. The Git-ignored `hardware.local.toml` holds the default remote name and each machine's connection, model directory, and build backend. You can also override the shared context there.
 
 ```toml
 [llama_defaults]
+remote = "gpu-pc"
 context_tokens = 32768
 
 [remotes.gpu-pc]
@@ -369,7 +382,9 @@ models_dir = "~/models"
 cmake_args = ["-DGGML_CUDA=ON"]
 ```
 
-Set `cmake_args = []` for a CPU-only build or `cmake_args = ["-DGGML_VULKAN=ON"]` for Vulkan with its SDK installed. Optional `args` under `[remotes.gpu-pc]` can set hardware-specific server flags such as `["--n-gpu-layers", "auto"]`. The catalog's portable models use this remote by default. [llama.cpp build options](https://github.com/ggml-org/llama.cpp/blob/b12977/docs/build.md)
+Set `cmake_args = []` for a CPU-only build or `cmake_args = ["-DGGML_VULKAN=ON"]` for Vulkan with its SDK installed. Optional `args` under `[remotes.gpu-pc]` can set hardware-specific server flags such as `["--n-gpu-layers", "auto"]`. Portable models use the default remote in your local file. The reference `tsundere-12b-managed` profile uses the optional `workstation` remote and needs the original Docker launcher and runtime. [llama.cpp build options](https://github.com/ggml-org/llama.cpp/blob/b12977/docs/build.md)
+
+The `models` command lists profiles before hardware is configured. Running a managed profile requires its remote. External API and Codex login profiles can run without a hardware file.
 
 Run one smoke task first. Run `check all` once to verify the tasks and prepare their grading environments.
 
@@ -413,7 +428,7 @@ args = ["--parallel", "1", "--jinja"]
 - A build pins a Git tag or commit with `revision`. It can set `repo` for a fork, `args` for build-specific CMake options, and `build_timeout_s` (default 7200). A build can instead set `script` for a custom recipe and `server` for its executable path relative to the build directory (default `build/bin/llama-server`). Remote `cmake_args` apply to the bundled recipe. The legacy `[llama_setups.*]` and `[models.*.llama]` syntax still loads.
 - Server arguments are applied in defaults, model, then remote order. Set the context with `context_tokens` rather than a raw context flag. The startup timeout (default 600 seconds) includes any weight downloads. See the [llama.cpp server documentation](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) for flags.
 - Builds are cached on each inference machine by recipe contents, executable path and effective build arguments. Models using the same build and machine options share it. Changing the context, model, or server flags reuses that build. `setup.log` records the build key and cache directory. `server.log` records the effective launch flags. Result records include the verified context and link to the launch through `remote_session`.
-- Use the same task selection, model revision and quantization, agent, context, and run limits for comparisons. Record the inference hardware and backend alongside timing results. If you rerun at a different context, use a separate checkout or model name so the result table keeps the two experiments separate.
+- Use the same task selection, model revision and quantization, agent, context, and run limits for comparisons. Results record the controller platform and sandbox. Managed inference logs include the effective build arguments and llama.cpp's startup device information. For external endpoints, record the inference hardware and backend with the timing results. Use a separate checkout or model name to keep runs at different context sizes separate.
 
 ## Models of a Codex subscription
 
@@ -447,14 +462,40 @@ Rules and limits:
 - The runs use the limits of the ChatGPT plan.
 - A second login, for example in `~/.codex-personal`, works with a second model table.
 
+## Set up a deployed model
+
+```sh
+llm-bench setup my-model --endpoint https://api.example.com/v1/responses
+llm-bench run rust-rgb-to-bgr --model my-model
+llm-bench run rust-rgb-to-bgr --model my-model --agent codex
+```
+
+`setup my-model` prompts for the URL if you omit `--endpoint`. It accepts either an API base URL or the full Responses URL. Set `--model-id` if the server advertises a different ID and `--context-tokens` if the model's context window differs from 32,768 tokens. For authenticated endpoints, pass `--api-key-env` with the name of the environment variable holding the API key. The profile is saved in `models.local/`. Use `setup --agent codex` to make Codex the default. Codex requires a Responses endpoint that supports streaming.
+
 ## Agents
 
 | Agent | Program | Request format | Limits |
 |---|---|---|---|
-| `builtin` | `llm_bench/agents/builtin.py`: tools `bash`, `write_file`, `edit_file`, `finish` | Chat Completions (`/chat/completions`) | replies and time |
+| `builtin` | `llm_bench/agents/builtin.py`: tools `bash`, `write_file`, `edit_file`, `finish` | Responses (`/responses`) or Chat Completions (`/chat/completions`) | replies and time |
 | `codex` | Codex CLI, `codex exec` | Responses (`/responses`) | time |
 
-Each agent works in the macOS sandbox of the harness. Keep the checkout under `~/code` so the current profile hides `tasks/` from the agent. The sandbox restricts access to common credential locations and permits writes to the run directory and tool caches. `run` requires macOS.
+### Controller setup
+
+The controller runs the agents and graders. Install Python 3.11 or later and the tools required by the selected graders, such as Cargo, `rsync`, `uv`, or Flutter.
+
+- **macOS** uses `sandbox-exec`. Keep the checkout under `~/code` so the profile hides the task repository.
+- **Linux** uses Bubblewrap. Install the distribution's `bubblewrap` package and make `bwrap` available on `PATH`. The kernel and host policy must permit unprivileged user namespaces. The preflight reports sandbox startup failures. The agent namespace exposes its work folder, any generated Codex home, and read-only system tools and task Python. It retains the controller network for model endpoints and the Codex proxy. [Bubblewrap documentation](https://github.com/containers/bubblewrap/blob/main/README.md)
+- On Linux, `run --no-sandbox` skips Bubblewrap for either agent. Agent commands then have the controller user's filesystem access. Results record the sandbox backend as `none`.
+- For Linux Flutter tasks, install the pinned SDK at `~/code/flutter/flutter` and prewarm its tools, web artifacts and offline pub packages before the benchmark. Each Flutter run receives a writable copy of the prewarmed SDK cache. For Codex, use the native executable or a system installation whose runtime files are available inside the sandbox.
+
+Check a task and benchmark it through the normal entry point.
+
+```sh
+python3 -m llm_bench check rust-rgb-to-bgr
+python3 -m llm_bench run rust-rgb-to-bgr --model tsundere-12b-portable
+```
+
+Grader scripts run on the controller with the harness's minimal environment.
 
 ## Files
 
@@ -465,13 +506,15 @@ Each agent works in the macOS sandbox of the harness. Keep the checkout under `~
 | `runs/<model>/RESULTS.md` | `run`, `report` | Result table |
 | `runs/<model>/CONTEXT.md`, `CONTEXT-<agent>.md` | `context` | Context need of each task |
 | `~/.cache/local-llm-bench/<model>/<task>/<stamp>/work` | `run` | Work folder of one run. It stays after the run; `clean` deletes it |
-| `/private/tmp/lb-*` | `run` | `TMPDIR` of the agent commands in one run. It is deleted when the agent stops |
+| `/tmp/lb-*` on Linux, `/private/tmp/lb-*` on macOS | `run` | Private `TMPDIR` for one run. The harness removes it after the agent stops |
 | `~/.cache/local-llm-bench/preflight/work` | `run` | Work folder of the preflight checks |
 | `~/.cache/local-llm-bench/<model>/<task>/<stamp>/codex-home-*` | `run` with `codex` | Codex home of one run, with `stderr.log` |
 
 `runs/` is not in git.
 
-Fields of a run record: `task`, `topic`, `model`, `stamp`, `passed`, `invalid` (reason, or an empty string), `checks`, `agent_name`, `agent_version`, `agent` (the counters: `steps`, `tool_calls`, `prompt_tokens`, `completion_tokens`, `max_prompt_tokens`, `stop_reason`, `seconds`, `finish_rejections`, `cut_outputs`, `budget_warning`, `api_errors`), `workdir`, `transcript`, `log_tail`. A record without `agent_name` is from the built-in agent.
+Fields of a run record: `task`, `topic`, `model`, `stamp`, `passed`, `invalid` (reason, or an empty string), `checks`, `agent_name`, `agent_version`, `agent` (the counters: `steps`, `tool_calls`, `prompt_tokens`, `completion_tokens`, `max_prompt_tokens`, `stop_reason`, `seconds`, `finish_rejections`, `cut_outputs`, `budget_warning`, `api_errors`), `workdir`, `transcript`, `log_tail`, `batch` (start stamp of the `run` command), `config_digest` (hash of the settings of the batch), `max_minutes`, `max_steps`, `agent_overhead_tokens`. A record without `agent_name` is from the built-in agent. A record without `batch` is from before the batch fields existed.
+
+New records also include `controller_platform`, `sandbox_backend`, and the effective `context_tokens`. Managed llama.cpp records link to build and server logs through `remote_session`.
 
 ## Environment variables
 

@@ -1,0 +1,15 @@
+# Start the pinned b12977 CUDA 12.8 endpoint with config/tsundere-12b-portable.sh.
+# TSUNDERE-12B Q4_K_M GGUF SHA256: 41be3c9eddef219fe431bea5832d3bac9b76c0875a23f794afc6277348332624
+[run]
+description = "Rerun on the Linux workstation (Bubblewrap, RTX 5070 Ti, llama.cpp b12977 CUDA 12.8). Overfit detection, ONNX ResNet and Flutter bootstrap previously passed with built-in v6; ONNX ViT previously passed with v2. Indoor class counts previously passed with v2, but Zenodo returned HTTP 403 to the workstation before this batch. The four-task selection is separate from the Rust smoke run and full-suite scores. A second model server was resident on the same GPU."
+tasks = "zz-trial-b-overfit,onnx-export-resnet,onnx-export-vit,flutter-bootstrap"
+runs = 1
+max_minutes = 20
+max_steps = 80
+agent_version = "6"
+
+[models.tsundere-12b-portable-prior-passes]
+base_url = "http://127.0.0.1:8083/v1"
+model_id = "tsundere-12b"
+context_tokens = 32768
+agent = "builtin"
