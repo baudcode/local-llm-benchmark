@@ -26,6 +26,10 @@ class RunStats:
     cut_outputs: int = 0
     finish_rejections: int = 0
     budget_warning: bool = False
+    prefill_tokens: int = 0
+    prefill_ms: float = 0.0
+    decode_tokens: float = 0.0
+    decode_ms: float = 0.0
 
 
 @dataclass(frozen=True)

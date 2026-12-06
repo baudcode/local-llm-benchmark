@@ -44,14 +44,14 @@ class LeaderboardTest(unittest.TestCase):
         leaderboard.publish(config)
         return leaderboard.read_summary(paths.RESULT_PAGES / f"{name}.md")
 
-    def test_score_and_speedup_of_one_pass_and_one_fail(self) -> None:
+    def test_score_and_agent_time_of_one_pass_and_one_fail(self) -> None:
         summary = self.publish("m", record("t1", seconds=60.0), record("t2", passed=False, seconds=30.0))
         self.assertEqual((summary.score, summary.passed_runs, summary.valid_runs, summary.tasks), (0.5, 1, 2, 2))
-        self.assertEqual((summary.agent_seconds, summary.speedup), (90.0, 5.0))
+        self.assertEqual(summary.agent_seconds, 90.0)
         self.assertEqual((summary.agent, summary.reasoning_effort, summary.run_date), ("codex v0.1", "default", "2026-12-05"))
         page = (paths.RESULT_PAGES / "m.md").read_text()
-        self.assertIn("| `t1` | config | PASS | 1 of 1 | 5 | 60 | 5× |", page)
-        self.assertIn("| `t2` | sql | fail | 0 of 1 | 5 | 30 |  | 4 |", page)
+        self.assertIn("| `t1` | config | PASS | 1 of 1 | 60 | 4 |", page)
+        self.assertIn("| `t2` | sql | fail | 0 of 1 | 30 | 4 |", page)
         self.assertIn("../../config/m.toml", page)
 
     def test_task_without_valid_run_counts_as_zero(self) -> None:
@@ -68,7 +68,20 @@ class LeaderboardTest(unittest.TestCase):
     def test_more_runs_of_a_task_give_its_pass_rate(self) -> None:
         summary = self.publish("m", record("t1", seconds=40.0), record("t1", passed=False, seconds=80.0), record("t2"), record("t2"), run="[run]\nruns = 2\n")
         self.assertEqual((summary.score, summary.passed_runs, summary.valid_runs), (0.75, 3, 4))
-        self.assertIn("| `t1` | config | partial | 1 of 2 | 5 | 60 |", (paths.RESULT_PAGES / "m.md").read_text())
+        self.assertIn("| `t1` | config | partial | 1 of 2 | 60 |", (paths.RESULT_PAGES / "m.md").read_text())
+
+    def test_token_rates_use_total_measured_time_from_valid_runs(self) -> None:
+        first = record("t1", seconds=10.0)
+        second = record("t1", seconds=20.0)
+        invalid = record("t2", invalid="endpoint error", seconds=1.0)
+        untimed = record("t2", seconds=30.0)
+        first["agent"].update(prefill_tokens=100, prefill_ms=1000, decode_tokens=20, decode_ms=1000)
+        second["agent"].update(prefill_tokens=800, prefill_ms=2000, decode_tokens=70, decode_ms=2000)
+        invalid["agent"].update(prefill_tokens=900, prefill_ms=100, decode_tokens=90, decode_ms=100)
+        summary = self.publish("m", first, second, untimed, invalid, run="[run]\nruns = 2\n")
+        self.assertAlmostEqual(summary.output_tps, 5.0)
+        self.assertEqual((summary.decode_tps, summary.prefill_tps), (30.0, 300.0))
+        self.assertIn("| 5.0 | 30.0 | 300.0 |", paths.LEADERBOARD.read_text())
 
     def test_only_the_tasks_of_the_config_count(self) -> None:
         summary = self.publish("m", record("t1"), record("t2", passed=False), run='[run]\ntasks = "t1"\n')
@@ -89,10 +102,24 @@ class LeaderboardTest(unittest.TestCase):
         self.assertIn("[`half`](../config/half.toml)", rows[1])
 
     def test_publish_without_config_writes_the_leaderboard_again(self) -> None:
-        self.publish("m", record("t1"), record("t2"))
+        self.publish("alpha", record("t1"), record("t2"))
+        self.publish("beta", record("t1", seconds=30.0), record("t2", seconds=30.0))
+        page = paths.RESULT_PAGES / "beta.md"
+        first, rest = page.read_text().split("\n", 1)
+        summary = json.loads(first[len(leaderboard.SUMMARY_START) : -len(leaderboard.SUMMARY_END)])
+        summary["speedup"] = 10.0
+        for field in ("output_tps", "decode_tps", "prefill_tps"):
+            del summary[field]
+        page.write_text(f"{leaderboard.SUMMARY_START}{json.dumps(summary)}{leaderboard.SUMMARY_END}\n{rest}")
         paths.LEADERBOARD.unlink()
         self.assertEqual(leaderboard.publish(None), [paths.LEADERBOARD])
-        self.assertIn("[`m`](../config/m.toml)", paths.LEADERBOARD.read_text())
+        board = paths.LEADERBOARD.read_text()
+        self.assertIn("| 1 | [`alpha`](../config/alpha.toml)", board)
+        self.assertIn("| 2 | [`beta`](../config/beta.toml)", board)
+        self.assertIn("| — | — | — |", board)
+        for output in (board, page.read_text()):
+            self.assertNotIn("Human estimate", output)
+            self.assertNotIn("Speed-up", output)
 
     def test_page_without_summary_is_an_error(self) -> None:
         paths.RESULT_PAGES.mkdir(parents=True)

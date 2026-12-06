@@ -5,6 +5,7 @@ and it works in one folder. Shell commands run in the harness sandbox.
 """
 
 import json
+import math
 import re
 import time
 import urllib.error
@@ -216,6 +217,25 @@ def chat(model: ModelDef, messages: list[dict[str, object]]) -> dict[str, object
         return json.load(response)
 
 
+def _positive_number(value: object) -> bool:
+    return type(value) in (int, float) and value > 0 and math.isfinite(value)
+
+
+def _record_timings(stats: RunStats, timings: object) -> None:
+    """Accumulate the measured phases of a llama.cpp reply when available."""
+    if not isinstance(timings, dict):
+        return
+    prompt_n, prompt_ms = timings.get("prompt_n"), timings.get("prompt_ms")
+    if type(prompt_n) is int and prompt_n > 0 and _positive_number(prompt_ms):
+        stats.prefill_tokens += prompt_n
+        stats.prefill_ms += prompt_ms
+    decode_rate, decode_ms = timings.get("predicted_per_second"), timings.get("predicted_ms")
+    if _positive_number(decode_rate) and _positive_number(decode_ms):
+        # Weight the server's own decode rate by its measured time to preserve its token-count convention.
+        stats.decode_tokens += decode_rate * (decode_ms / 1000)
+        stats.decode_ms += decode_ms
+
+
 def parse_args(raw: str) -> dict[str, object] | None:
     """Parse tool arguments; return None when they are not a JSON object."""
     try:
@@ -331,6 +351,7 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
             if int(usage.get("prompt_tokens", 0)) > 2000:
                 chars_per_token = min(chars_per_token, sent_chars / int(usage["prompt_tokens"]))
             stats.completion_tokens += int(usage.get("completion_tokens", 0))
+            _record_timings(stats, reply.get("timings"))
             message = (reply.get("choices") or [{}])[0].get("message") or {}
             before = len(messages)
             done = handle_reply(message, messages, space, stats, progress, f"reply {stats.steps} · prompt {int(usage.get('prompt_tokens', 0)):,} tokens")

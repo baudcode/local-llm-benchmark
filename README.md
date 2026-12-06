@@ -2,6 +2,23 @@
 
 Local LLM Benchmarks compares coding models and agents on real programming tasks. Each run gives the agent a fresh working directory and an instruction, then grades the resulting files with a task-specific test suite.
 
+[View the leaderboard](docs/leaderboard.md) · [Browse the tasks](tasks/)
+
+## Benchmark tasks
+
+The suite includes 22 published tasks. Each task below links to the instructions the agent receives.
+
+| Area | Tasks |
+|---|---|
+| SQL | [Query COCO images and bounding boxes with DuckDB](tasks/duckdb-coco-query/instruction.md) |
+| Flutter | [Bootstrap an app](tasks/flutter-bootstrap/instruction.md), [customize diary colors](tasks/flutter-replay-diary-colors/instruction.md), [simplify diary controls](tasks/flutter-replay-diary-filter-labels/instruction.md), [improve drink icon contrast](tasks/flutter-replay-drink-icon-contrast/instruction.md), [add a 1-litre bottle preset](tasks/flutter-replay-drink-large-bottle/instruction.md) |
+| Dataset analysis | [Count bounding boxes by class](tasks/ml-indoor-class-counts/instruction.md), [assess class imbalance](tasks/ml-indoor-class-imbalance/instruction.md) |
+| Training debugging | [Diagnose failed training runs](tasks/nan-analysis/instruction.md), [repair unstable training scripts](tasks/nan-fix/instruction.md), [identify overfitting from loss curves](tasks/zz-trial-b-overfit/instruction.md) |
+| ONNX export | Export [ResNet-18](tasks/onnx-export-resnet/instruction.md) and a [Vision Transformer](tasks/onnx-export-vit/instruction.md) with dynamic batch sizes |
+| PyTorch data loading | [Build a detection dataset and collate function from a Parquet index](tasks/torch-dataset-loader/instruction.md) |
+| Rust and WebAssembly | [Build a desktop GUI](tasks/rust-gui-hello/instruction.md), [convert padded RGB to packed BGR](tasks/rust-rgb-to-bgr/instruction.md), [call the converter from Node.js via WebAssembly](tasks/rust-rgb-to-bgr-wasm/instruction.md), [port a panorama warp with bit-exact output](tasks/rust-rotate-parity/instruction.md) |
+| Deployment YAML | Compute replica counts and autoscaling ([full](tasks/yaml-replicas/instruction.md), [small](tasks/yaml-replicas-small/instruction.md)) and find the key that breaks config generation ([full](tasks/yaml-broken-key/instruction.md), [small](tasks/yaml-broken-key-small/instruction.md)) |
+
 ## Features
 
 - **Local models** via OpenAI-compatible servers such as llama.cpp. The built-in coding agent uses Chat Completions and can run shell commands and edit files.

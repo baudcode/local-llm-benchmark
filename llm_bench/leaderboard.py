@@ -16,9 +16,9 @@ SUMMARY_START = "<!-- llm-bench-summary "
 SUMMARY_END = " -->"
 READING_NOTES = [
     "- **Score** is the mean pass rate of the tasks. A task with no valid run counts as 0, so a skipped task lowers the score.",
-    "- **Human estimate** is `human_minutes` of `task.toml`: the time that an engineer who knows the stack needs. It is an estimate, not a measurement.",
     "- **Agent time** is the time of the agent in one run, without the preflight and without grading. With more than one run of a task, it is the mean of the valid runs.",
-    "- **Speed-up** is the human estimate divided by the agent time of the passed runs. Tasks that did not pass are not in it.",
+    "- **Output (tok/s)** divides completion tokens by total agent wall time across valid runs with recorded output and duration. It includes tool calls and API latency.",
+    "- **Decode (tok/s)** and **Prefill (tok/s)** use server timings where available in valid runs, weighted by time in each phase. Prefill counts newly processed prompt tokens. — means unavailable.",
 ]
 
 
@@ -39,6 +39,10 @@ class RunRecord:
     max_prompt_tokens: int
     checks_passed: int
     checks: int
+    prefill_tokens: int = 0
+    prefill_ms: float = 0.0
+    decode_tokens: float = 0.0
+    decode_ms: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -47,22 +51,15 @@ class TaskRow:
 
     task: str
     topic: str
-    human_minutes: int
     result: str
     passed: int
     valid: int
     seconds: float
-    passed_seconds: float
     steps: float
     prompt_tokens: float
     completion_tokens: float
     max_prompt_tokens: int
     checks: str
-
-    @property
-    def speedup(self) -> float:
-        """Return the human estimate divided by the agent time of the passed runs, or 0 with no passed run."""
-        return self.human_minutes * 60 / self.passed_seconds if self.passed_seconds else 0.0
 
 
 @dataclass(frozen=True)
@@ -85,10 +82,12 @@ class Summary:
     invalid_runs: int
     skipped_tasks: int
     agent_seconds: float
-    speedup: float
     prompt_tokens: int
     completion_tokens: int
     run_date: str
+    output_tps: float | None = None
+    decode_tps: float | None = None
+    prefill_tps: float | None = None
 
 
 def _run_record(rec: dict[str, object]) -> RunRecord:
@@ -108,6 +107,10 @@ def _run_record(rec: dict[str, object]) -> RunRecord:
         max_prompt_tokens=int(stats.get("max_prompt_tokens", 0)),
         checks_passed=sum(checks.values()),
         checks=len(checks),
+        prefill_tokens=int(stats.get("prefill_tokens", 0)),
+        prefill_ms=float(stats.get("prefill_ms", 0)),
+        decode_tokens=float(stats.get("decode_tokens", 0)),
+        decode_ms=float(stats.get("decode_ms", 0)),
     )
 
 
@@ -129,17 +132,15 @@ def _verdict(runs: int, valid: int, passed: int, skipped: bool) -> str:
 def _task_row(task: Task, runs: list[RunRecord], skipped: bool) -> TaskRow:
     """Build the row of one task. The numbers are means of the valid runs, or of all runs when none is valid."""
     valid = [run for run in runs if not run.invalid]
-    passed = [run for run in valid if run.passed]
+    passed = sum(run.passed for run in valid)
     measured = valid or runs
     return TaskRow(
         task=task.id,
         topic=task.topic,
-        human_minutes=task.human_minutes,
-        result=_verdict(len(runs), len(valid), len(passed), skipped),
-        passed=len(passed),
+        result=_verdict(len(runs), len(valid), passed, skipped),
+        passed=passed,
         valid=len(valid),
         seconds=_mean([run.seconds for run in measured]),
-        passed_seconds=_mean([run.seconds for run in passed]),
         steps=_mean([run.steps for run in measured]),
         prompt_tokens=_mean([run.prompt_tokens for run in measured]),
         completion_tokens=_mean([run.completion_tokens for run in measured]),
@@ -157,11 +158,19 @@ def _date(stamp: str) -> str:
     return f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}" if stamp[:8].isdigit() else stamp
 
 
+def _rate(tokens: float, seconds: float) -> float | None:
+    return tokens / seconds if seconds > 0 else None
+
+
+def _format_rate(rate: float | None) -> str:
+    return f"{rate:,.1f}" if rate is not None else "—"
+
+
 def _summary(experiment: Experiment, rows: list[TaskRow], runs: list[RunRecord]) -> Summary:
     """Build the leaderboard row of a config."""
     model = experiment.model
-    solved = [row for row in rows if row.passed]
-    passed_seconds = sum(row.passed_seconds for row in solved)
+    valid = [run for run in runs if not run.invalid]
+    with_output = [run for run in valid if run.seconds > 0 and run.completion_tokens > 0]
     return Summary(
         config=experiment.name,
         description=experiment.description,
@@ -179,15 +188,13 @@ def _summary(experiment: Experiment, rows: list[TaskRow], runs: list[RunRecord])
         invalid_runs=sum(run.invalid for run in runs),
         skipped_tasks=sum(row.result == "SKIPPED" for row in rows),
         agent_seconds=sum(row.seconds for row in rows if row.valid),
-        speedup=sum(row.human_minutes for row in solved) * 60 / passed_seconds if passed_seconds else 0.0,
         prompt_tokens=sum(run.prompt_tokens for run in runs),
         completion_tokens=sum(run.completion_tokens for run in runs),
         run_date=_date(max(run.stamp for run in runs)),
+        output_tps=_rate(sum(run.completion_tokens for run in with_output), sum(run.seconds for run in with_output)),
+        decode_tps=_rate(sum(run.decode_tokens for run in valid), sum(run.decode_ms for run in valid) / 1000),
+        prefill_tps=_rate(sum(run.prefill_tokens for run in valid), sum(run.prefill_ms for run in valid) / 1000),
     )
-
-
-def _times(value: float) -> str:
-    return f"{value:.0f}×" if value else ""
 
 
 def _endpoint(model: ModelDef) -> str:
@@ -202,9 +209,9 @@ def _endpoint(model: ModelDef) -> str:
 def _task_line(row: TaskRow) -> str:
     """Build the table line of one task."""
     if row.result in ("SKIPPED", "not run"):
-        return f"| `{row.task}` | {row.topic} | {row.result} | | {row.human_minutes} | | | | | | | |"
+        return f"| `{row.task}` | {row.topic} | {row.result} | | | | | | | |"
     return (
-        f"| `{row.task}` | {row.topic} | {row.result} | {row.passed} of {row.valid} | {row.human_minutes} | {row.seconds:.0f} | {_times(row.speedup)} "
+        f"| `{row.task}` | {row.topic} | {row.result} | {row.passed} of {row.valid} | {row.seconds:.0f} "
         f"| {row.steps:.0f} | {row.prompt_tokens:,.0f} | {row.completion_tokens:,.0f} | {row.max_prompt_tokens:,} | {row.checks} |"
     )
 
@@ -244,11 +251,12 @@ def _total_lines(summary: Summary, rows: list[TaskRow]) -> list[str]:
         f"| Runs not valid | {summary.invalid_runs} |",
         f"| Tasks skipped | {summary.skipped_tasks} |",
         f"| Agent time, one run of each task | {summary.agent_seconds / 60:.1f} min |",
-        f"| Human estimate, all tasks | {sum(row.human_minutes for row in rows):,} min |",
-        f"| Speed-up on the passed tasks | {_times(summary.speedup)} |",
         f"| Median agent time of a task | {statistics.median([row.seconds for row in ran]) if ran else 0:.0f} s |",
         f"| Prompt tokens, all runs | {summary.prompt_tokens:,} |",
         f"| Completion tokens, all runs | {summary.completion_tokens:,} |",
+        f"| Output (tok/s) | {_format_rate(summary.output_tps)} |",
+        f"| Decode (tok/s) | {_format_rate(summary.decode_tps)} |",
+        f"| Prefill (tok/s) | {_format_rate(summary.prefill_tps)} |",
         f"| Largest prompt of one reply | {largest.max_prompt_tokens:,} tokens (`{largest.task}`) |",
     ]
 
@@ -275,8 +283,8 @@ def _page(experiment: Experiment, summary: Summary, rows: list[TaskRow]) -> str:
     lines += [
         "## Tasks",
         "",
-        "| Task | Topic | Result | Passed runs | Human estimate (min) | Agent time (s) | Speed-up | Replies | Prompt tokens | Completion tokens | Largest prompt | Checks |",
-        "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Task | Topic | Result | Passed runs | Agent time (s) | Replies | Prompt tokens | Completion tokens | Largest prompt | Checks |",
+        "|---|---|---|---|---:|---:|---:|---:|---:|---:|",
         *map(_task_line, rows),
         "",
     ]
@@ -336,7 +344,11 @@ def read_summary(page: Path) -> Summary:
     try:
         if not (first.startswith(SUMMARY_START) and first.endswith(SUMMARY_END)):
             raise ValueError("no summary line")
-        return Summary(**json.loads(first[len(SUMMARY_START) : -len(SUMMARY_END)]))
+        data = json.loads(first[len(SUMMARY_START) : -len(SUMMARY_END)])
+        if not isinstance(data, dict):
+            raise TypeError("summary must be a JSON object")
+        data.pop("speedup", None)  # Older result pages include this field.
+        return Summary(**data)
     except (ValueError, TypeError) as exc:
         raise DefinitionError(f"{page} has no summary that the leaderboard can read ({exc}). Publish its config again.") from exc
 
@@ -345,8 +357,9 @@ def _leaderboard_line(rank: int, row: Summary) -> str:
     """Build the leaderboard line of one config."""
     return (
         f"| {rank} | [`{row.config}`](../config/{row.config}.toml) | `{row.model_id}` | {row.agent} | {row.reasoning_effort} | {row.score:.0%} "
-        f"| {row.passed_runs} of {row.valid_runs} | {row.invalid_runs} | {row.skipped_tasks} of {row.tasks} | {row.agent_seconds / 60:.1f} min | {_times(row.speedup)} "
-        f"| {row.prompt_tokens:,} | {row.completion_tokens:,} | {row.run_date} | [results](results/{row.config}.md) |"
+        f"| {row.passed_runs} of {row.valid_runs} | {row.invalid_runs} | {row.skipped_tasks} of {row.tasks} | {row.agent_seconds / 60:.1f} min "
+        f"| {row.prompt_tokens:,} | {row.completion_tokens:,} | {_format_rate(row.output_tps)} | {_format_rate(row.decode_tps)} | {_format_rate(row.prefill_tps)} "
+        f"| {row.run_date} | [results](results/{row.config}.md) |"
     )
 
 
@@ -356,13 +369,16 @@ def write_leaderboard() -> Path:
     Returns:
         Path of the written leaderboard.
     """
-    rows = sorted(map(read_summary, sorted(paths.RESULT_PAGES.glob("*.md"))), key=lambda row: (-row.score, -row.speedup, row.config))
+    rows = sorted(map(read_summary, sorted(paths.RESULT_PAGES.glob("*.md"))), key=lambda row: (-row.score, row.config))
     lines = ["# Leaderboard", ""]
-    lines += ["Configurations are ranked by score, then by speed-up. Compare scores directly when the configurations use the same tasks.", ""]
+    lines += ["Configurations are ranked by score. Ties are ordered by config name. Compare scores directly when the configurations use the same tasks.", ""]
     lines += ["`llm-bench publish` wrote this page from the result pages in `docs/results/`. Do not edit it.", ""]
     lines += [
-        "| Rank | Config | Model | Agent | Reasoning | Score | Passed runs | Runs not valid | Tasks skipped | Agent time | Speed-up | Prompt tokens | Completion tokens | Last run | Results |",
-        "|---:|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|",
+        (
+            "| Rank | Config | Model | Agent | Reasoning | Score | Passed runs | Runs not valid | Tasks skipped | Agent time | Prompt tokens | Completion tokens | "
+            "Output (tok/s) | Decode (tok/s) | Prefill (tok/s) | Last run | Results |"
+        ),
+        "|---:|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|",
         *(_leaderboard_line(rank, row) for rank, row in enumerate(rows, 1)),
         "",
     ]

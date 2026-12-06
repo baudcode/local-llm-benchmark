@@ -89,6 +89,17 @@ class RunTest(unittest.TestCase):
             ],
         )
 
+    def test_run_collects_server_timings_when_available(self) -> None:
+        replies = [
+            tool_reply("write_file", {"path": "answer.txt", "content": "42"}, 700)
+            | {"timings": {"cache_n": 600, "prompt_n": 100, "prompt_ms": 200.0, "predicted_per_second": 40.0, "predicted_ms": 500.0}},
+            tool_reply("finish", {}, 900) | {"timings": {"prompt_n": 10, "prompt_ms": "invalid", "predicted_per_second": 10.0, "predicted_ms": 1000.0}},
+        ]
+        _, stats = self.run_with(replies)
+        self.assertEqual(stats.stop_reason, "finish")
+        self.assertEqual((stats.prefill_tokens, stats.prefill_ms), (100, 200.0))
+        self.assertEqual((stats.decode_tokens, stats.decode_ms), (30.0, 1500.0))
+
     def test_progress_shows_a_refused_finish_and_a_reply_without_a_tool_call(self) -> None:
         text_only = {"choices": [{"message": {"role": "assistant", "content": "I am done."}}], "usage": {"prompt_tokens": 500, "completion_tokens": 5}}
         replies = [tool_reply("finish", {}, 400), text_only, tool_reply("write_file", {"path": "answer.txt", "content": "1"}, 600), tool_reply("finish", {}, 700)]
