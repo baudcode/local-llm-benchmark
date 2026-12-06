@@ -1,5 +1,6 @@
 """Model and agent definitions from ``models.toml``, and questions to the endpoint of a model."""
 
+import ipaddress
 import json
 import os
 import re
@@ -44,13 +45,14 @@ class DefinitionError(ValueError):
 
 @dataclass(frozen=True)
 class RemoteDef:
-    """SSH destination and server port of a remote Linux host."""
+    """SSH destination and optional direct inference address of a Linux host."""
 
     ssh: str
     port: int = 8080
     models_dir: str = "~/models"
     cmake_args: tuple[str, ...] = ()
     args: tuple[str, ...] = ()
+    direct_host: str = ""
 
 
 @dataclass(frozen=True)
@@ -199,7 +201,7 @@ def _positive_int(where: str, value: object) -> int:
 
 def _remote(name: str, table: dict[str, object]) -> RemoteDef:
     where = f"remote {name}"
-    _check_keys(where, table, {"ssh", "port", "models_dir", "cmake_args", "args"})
+    _check_keys(where, table, {"ssh", "port", "models_dir", "cmake_args", "args", "direct_host"})
     ssh = table.get("ssh")
     if not isinstance(ssh, str) or not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.@:\[\]-]*", ssh):
         raise DefinitionError(f"{where}: ssh must be an SSH host or user@host")
@@ -209,8 +211,20 @@ def _remote(name: str, table: dict[str, object]) -> RemoteDef:
     models_dir = table.get("models_dir", "~/models")
     if not isinstance(models_dir, str) or not models_dir.startswith(("/", "~/")) or "\0" in models_dir:
         raise DefinitionError(f"{where}: models_dir must be an absolute or ~/ path on the remote")
+    direct_host = table.get("direct_host", "")
+    if direct_host != "":
+        error = f"{where}: direct_host must be a specific IP address on the inference host, or empty to use SSH forwarding"
+        if not isinstance(direct_host, str) or "%" in direct_host:
+            raise DefinitionError(error)
+        try:
+            address = ipaddress.ip_address(direct_host)
+        except ValueError as exc:
+            raise DefinitionError(error) from exc
+        if address.is_unspecified or address.is_multicast:
+            raise DefinitionError(error)
+        direct_host = str(address)
     cmake_args = _arguments(f"{where}.cmake_args", table.get("cmake_args", []))
-    return RemoteDef(ssh, port, models_dir, cmake_args, _server_args(where, table.get("args", [])))
+    return RemoteDef(ssh, port, models_dir, cmake_args, _server_args(where, table.get("args", [])), direct_host)
 
 
 def _setup(name: str, table: dict[str, object], directory: Path) -> LlamaSetup:
@@ -409,24 +423,36 @@ def load_definitions(*, use_local_hardware: bool = True, use_local_models: bool 
     return Definitions(models, definitions.agents)
 
 
-def check_setup_name(name: str) -> None:
-    """Check that the alias is safe for profile and result paths and is available."""
+def check_model_alias(name: str) -> None:
+    """Check that the alias is safe for profile and result paths."""
     if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", name):
         raise DefinitionError("use letters, digits, underscores, dots, or hyphens in the model alias, starting with a letter, digit, or underscore")
+
+
+def check_setup_name(name: str) -> None:
+    """Check that a new profile's model alias is available."""
+    check_model_alias(name)
     if name in load_definitions().models:
         raise DefinitionError(f"model {name} already exists")
 
 
-def save_responses_model(name: str, endpoint: str, model_id: str, context_tokens: int, api_key_env: str, agent: str = "builtin") -> Path:
-    """Save a local model for a running Responses endpoint."""
-    check_setup_name(name)
+def responses_model(name: str, endpoint: str, model_id: str, context_tokens: int, api_key_env: str, agent: str = "codex") -> ModelDef:
+    """Validate CLI options and build a model for a running Responses endpoint."""
+    check_model_alias(name)
     base_url = responses_base_url(endpoint)
     _positive_int(f"model {name}: context_tokens", context_tokens)
     if not model_id.strip():
         raise DefinitionError("model ID must not be empty")
     if api_key_env and not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", api_key_env):
         raise DefinitionError("--api-key-env needs an environment variable name")
-    fields = {"api": "responses", "base_url": base_url, "model_id": model_id, "context_tokens": context_tokens, "agent": agent}
+    return ModelDef(name=name, base_url=base_url, model_id=model_id, api_key_env=api_key_env, context_tokens=context_tokens, agent=agent, api="responses")
+
+
+def save_responses_model(name: str, endpoint: str, model_id: str, context_tokens: int, api_key_env: str, agent: str) -> Path:
+    """Save a local model for a running Responses endpoint."""
+    check_setup_name(name)
+    model = responses_model(name, endpoint, model_id, context_tokens, api_key_env, agent)
+    fields = {"api": model.api, "base_url": model.base_url, "model_id": model.model_id, "context_tokens": model.context_tokens, "agent": model.agent}
     if api_key_env:
         fields["api_key_env"] = api_key_env
     body = f"[models.{json.dumps(name)}]\n" + "".join(f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in fields.items())

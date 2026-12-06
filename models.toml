@@ -20,6 +20,7 @@ args = ["-DLLAMA_OPENSSL=ON"]
 
 [models.tsundere-12b]
 base_url = "http://127.0.0.1:8082/v1"
+agent = "codex"
 
 # Reference runtime; configure [remotes.workstation] in hardware.local.toml to use it.
 [llama_builds.b12844-workstation]
@@ -27,6 +28,7 @@ script = "config/tsundere_setup.sh"
 
 [models.tsundere-12b-managed]
 model_id = "tsundere-12b"
+agent = "codex"
 remote = "workstation"
 build = "b12844-workstation"
 model_path = "{models_dir}/TSUNDERE-12B-q4_k_m.gguf"
@@ -39,6 +41,7 @@ args = [
 # Portable variant uses the shared build and downloads the same quantization.
 [models.tsundere-12b-portable]
 model_id = "tsundere-12b"
+agent = "codex"
 build = "b12977"
 hf_repo = "UltimateIntent/TSUNDERE-12B:Q4_K_M"
 args = ["--parallel", "1", "--jinja", "--no-mmproj", "--reasoning-budget", "256"]
@@ -47,6 +50,7 @@ startup_timeout_s = 43200
 # The downloaded Q8_0 Engram accompanies the UD-Q4_K_XL weight shard.
 # https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/main/engram/README.md
 [models.qwen4-35b-a3b]
+agent = "codex"
 build = "b12977"
 model_path = "{models_dir}/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
 args = [
@@ -58,12 +62,14 @@ args = [
 
 # The first run downloads the quant to the remote Hugging Face cache.
 [models.inkling-2-mini]
+agent = "codex"
 build = "b12977"
 hf_repo = "ggml-org/Inkling-2-Mini-GGUF:IQ4_NL"
 args = ["--parallel", "1", "--jinja", "--no-mmproj"]
 startup_timeout_s = 43200
 
 [models.tml-d24-varloop-research]
+agent = "codex"
 build = "b12977"
 hf_repo = "ggml-org/TML-d24-varloop-research-GGUF:IQ4_NL"
 args = ["--parallel", "1", "--jinja", "--no-mmproj"]

@@ -9,6 +9,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
+from llm_bench import paths
 from llm_bench.agents import get_agent
 from llm_bench.agents.base import Agent
 from llm_bench.clean import clean
@@ -17,7 +18,7 @@ from llm_bench.experiments import DEFAULT_MAX_MINUTES, DEFAULT_MAX_STEPS, DEFAUL
 from llm_bench.leaderboard import publish
 from llm_bench.llama import llama_endpoint
 from llm_bench.login_proxy import with_endpoint
-from llm_bench.models import DefinitionError, Definitions, ModelDef, check_setup_name, load_definitions, save_responses_model
+from llm_bench.models import DefinitionError, Definitions, ModelDef, check_model_alias, check_setup_name, load_definitions, responses_model, save_responses_model
 from llm_bench.report import report
 from llm_bench.runlog import RunLog
 from llm_bench.runs import run_batch
@@ -26,6 +27,7 @@ from llm_bench.tasks import check, grade, load_task, prepare, task_ids
 from llm_bench.term import Painter, is_terminal, use_color
 
 PIPE_WIDTH = 200
+DEFAULT_ENDPOINT_CONTEXT = 32768
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -38,9 +40,9 @@ def build_parser() -> argparse.ArgumentParser:
     setup.add_argument("model", help="Local model alias.")
     setup.add_argument("--endpoint", "--base-url", help="API base URL or full /responses URL. Prompts when omitted.")
     setup.add_argument("--model-id", help="Model ID served by the endpoint. Defaults to the alias.")
-    setup.add_argument("--context-tokens", type=int, default=32768, help="Model context window. Default: 32768.")
+    setup.add_argument("--context-tokens", type=int, default=DEFAULT_ENDPOINT_CONTEXT, help=f"Model context window. Default: {DEFAULT_ENDPOINT_CONTEXT}.")
     setup.add_argument("--api-key-env", default="", help="Name of the environment variable holding the API key.")
-    setup.add_argument("--agent", choices=("builtin", "codex"), default="builtin", help="Default agent for this model.")
+    setup.add_argument("--agent", choices=("builtin", "codex"), default="codex", help="Default agent for this model (default: codex).")
     sub.add_parser("check", help="Prove a task: the start state fails and the oracle passes.").add_argument("task")
     for name, text in (("prepare", "Copy the start files of a task to a work folder."), ("grade", "Grade a finished work folder.")):
         cmd = sub.add_parser(name, help=text)
@@ -48,7 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
         cmd.add_argument("workdir", type=Path)
     run = sub.add_parser("run", help="Let an agent do tasks with a model.")
     run.add_argument("task", nargs="?", default="", help="all, one task id or a comma-separated list")
-    run.add_argument("--model", action="append", default=[], help="Model name in models.toml. Repeat to run a sequence of models.")
+    run.add_argument("--model", action="append", default=[], help="Configured model name. Repeat to run a sequence, or use one result alias with --endpoint.")
     run.add_argument("--config", type=Path, help="Config file in config/. It sets the model, the tasks, the runs and the limits.")
     run.add_argument("--runs", type=int, help=f"Default: {DEFAULT_RUNS}.")
     run.add_argument("--max-steps", type=int, help=f"Default: {DEFAULT_MAX_STEPS}.")
@@ -56,10 +58,13 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("-q", "--quiet", action="store_true", help="Show only problems, the result of each run and the summary.")
     run.add_argument("--no-sandbox", action="store_true", help="Run without Bubblewrap on a Linux controller.")
     ctx = sub.add_parser("context", help="Write the context need of each task.")
-    ctx.add_argument("--model", required=True, help="Model name in models.toml.")
+    ctx.add_argument("--model", help="Configured model name, or result alias with --endpoint.")
     for cmd in (run, ctx):
         cmd.add_argument("--agent", default="", help="Agent name. Default: the agent of the model definition.")
-        cmd.add_argument("--context-tokens", type=int, help="Override the context size for every managed llama.cpp model in this command.")
+        cmd.add_argument("--endpoint", "--base-url", help="Use a running Responses API for this command without saving a profile.")
+        cmd.add_argument("--model-id", help="Served model ID with --endpoint. Defaults to the alias, or 'direct'.")
+        cmd.add_argument("--api-key-env", help="Environment variable holding the API key for --endpoint.")
+        cmd.add_argument("--context-tokens", type=int, help=f"Declare the endpoint context (default: {DEFAULT_ENDPOINT_CONTEXT}) or override managed llama.cpp context.")
     sub.add_parser("report", help="Write the result table of a model.").add_argument("--model", required=True)
     publish_cmd = sub.add_parser("publish", help="Write the result page of a config to docs/results/, and the leaderboard.")
     publish_cmd.add_argument("--config", type=Path, help="Config file in config/. Without it, only the leaderboard is written.")
@@ -119,13 +124,33 @@ def check_context_override(context_tokens: int | None, models: list[ModelDef]) -
         raise DefinitionError("--context-tokens requires a managed llama.cpp model")
 
 
-def show_context(model_name: str, agent_name: str, context_tokens: int | None = None) -> int:
+def command_models(args: argparse.Namespace, names: list[str]) -> tuple[Definitions, list[str]]:
+    """Resolve saved models or construct a one-off Responses endpoint profile."""
+    if args.endpoint is None:
+        if args.model_id is not None or args.api_key_env is not None:
+            raise DefinitionError("--model-id and --api-key-env require --endpoint")
+        return load_definitions(), names
+    if len(names) > 1:
+        raise DefinitionError("--endpoint accepts at most one --model alias")
+    name = names[0] if names else "direct"
+    model_id = name if args.model_id is None else args.model_id
+    context_tokens = DEFAULT_ENDPOINT_CONTEXT if args.context_tokens is None else args.context_tokens
+    model = responses_model(name, args.endpoint, model_id, context_tokens, args.api_key_env or "")
+    definitions = load_definitions(use_local_hardware=False, use_local_models=False)
+    return Definitions({name: model}, definitions.agents), [name]
+
+
+def show_context(args: argparse.Namespace) -> int:
     """Measure the context need of each task, write the Markdown file and print the table.
 
     A terminal gets a table with colors and bars. A file or a pipe gets the Markdown text.
     """
-    model, agent = select(load_definitions(), model_name, agent_name, context_tokens)
-    check_context_override(context_tokens, [model])
+    if args.model is None and args.endpoint is None:
+        raise DefinitionError("context needs --model or --endpoint")
+    definitions, names = command_models(args, [args.model] if args.model is not None else [])
+    override = args.context_tokens if args.endpoint is None else None
+    model, agent = select(definitions, names[0], args.agent, override)
+    check_context_override(override, [model])
     with endpoint(model) as active:
         table = measure_context(active, agent)
     path = write_context_report(table)
@@ -157,16 +182,18 @@ def plan_batch(args: argparse.Namespace) -> BatchPlan:
     options["--context-tokens"] = args.context_tokens
     if args.config:
         given = [name for name, value in options.items() if value not in (None, "", [])]
+        given += [option for option, value in (("--endpoint", args.endpoint), ("--model-id", args.model_id), ("--api-key-env", args.api_key_env)) if value is not None]
         if given:
             raise DefinitionError(f"--config sets the full batch. Remove {', '.join(given)}, or change the config file.")
         experiment = load_experiment(args.config)
         return BatchPlan(experiment.definitions, [experiment.name], experiment.tasks, experiment.runs, experiment.max_steps, experiment.max_minutes, experiment.agent_version)
-    if not args.task or not args.model:
-        raise DefinitionError("run needs a task and --model, or --config")
+    if not args.task or (not args.model and args.endpoint is None):
+        raise DefinitionError("run needs a task and either --model or --endpoint, or --config")
     runs = DEFAULT_RUNS if args.runs is None else args.runs
     max_steps = DEFAULT_MAX_STEPS if args.max_steps is None else args.max_steps
     max_minutes = DEFAULT_MAX_MINUTES if args.max_minutes is None else args.max_minutes
-    return BatchPlan(load_definitions(), args.model, args.task, runs, max_steps, max_minutes)
+    definitions, names = command_models(args, args.model)
+    return BatchPlan(definitions, names, args.task, runs, max_steps, max_minutes)
 
 
 def check_agent_version(plan: BatchPlan, agent: Agent) -> None:
@@ -180,8 +207,9 @@ def run_models(args: argparse.Namespace) -> int:
     if args.no_sandbox and not sys.platform.startswith("linux"):
         raise DefinitionError("--no-sandbox is only available on Linux")
     plan = plan_batch(args)
-    selections = [select(plan.definitions, name, args.agent, args.context_tokens) for name in plan.models]
-    check_context_override(args.context_tokens, [model for model, _ in selections])
+    override = args.context_tokens if args.endpoint is None else None
+    selections = [select(plan.definitions, name, args.agent, override) for name in plan.models]
+    check_context_override(override, [model for model, _ in selections])
     tasks = [load_task(t) for t in task_ids(plan.tasks) for _ in range(plan.runs)]
     needs_endpoint = any(not task.skip_reason for task in tasks)
     width = shutil.get_terminal_size().columns if sys.stdout.isatty() else PIPE_WIDTH
@@ -225,11 +253,16 @@ def dispatch(args: argparse.Namespace) -> int:
     if args.command == "models":
         return show_models()
     if args.command == "context":
-        return show_context(args.model, args.agent, args.context_tokens)
+        return show_context(args)
     if args.command == "clean":
         return clean(args.model, args.yes, sys.stdout)
     if args.command == "report":
-        print(report(load_definitions().model(args.model).name))
+        definitions = load_definitions()
+        if args.model not in definitions.models:
+            check_model_alias(args.model)
+            if not (paths.RUNS / args.model / "results.jsonl").is_file():
+                definitions.model(args.model)
+        print(report(args.model))
         return 0
     if args.command == "publish":
         print(*publish(args.config, args.batch), sep="\n")

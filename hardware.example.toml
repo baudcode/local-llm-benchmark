@@ -1,13 +1,16 @@
-# Copy this file to hardware.local.toml and set the SSH destination.
+# Copy this file to hardware.local.toml on the benchmark controller.
+# Replace the example LAN IP and SSH destination with your inference host.
+# Check key-based login with: ssh -o BatchMode=yes user@192.168.1.50 true
 [llama_defaults]
 remote = "gpu-pc"
 # context_tokens = 32768
 
 [remotes.gpu-pc]
-ssh = "user@my-linux-pc"
-port = 8080
-models_dir = "~/models"
-cmake_args = ["-DGGML_CUDA=ON"]
+ssh = "user@192.168.1.50"      # An alias from ~/.ssh/config also works.
+direct_host = "192.168.1.50"   # LAN IP on the inference host. Omit for an SSH tunnel.
+port = 8080                   # Free server port on the inference host.
+models_dir = "~/models"       # For profiles that reference local weight files.
+cmake_args = ["-DGGML_CUDA=ON"] # Use [] for CPU or ["-DGGML_VULKAN=ON"] for Vulkan.
 
 # The separate tsundere-12b-managed profile requires the reference Docker runtime.
 # [remotes.workstation]

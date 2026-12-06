@@ -21,49 +21,55 @@ The suite includes 22 published tasks. Each task below links to the instructions
 
 ## Features
 
-- **Local models** via OpenAI-compatible servers such as llama.cpp. The built-in coding agent uses Chat Completions and can run shell commands and edit files.
-- **Remote APIs** via `llm-bench setup`. Use a Responses endpoint with the built-in agent or Codex CLI. The built-in agent also supports Chat Completions.
+- **Managed llama.cpp inference** with pinned builds, SSH startup and teardown, and either a direct connection or an SSH tunnel.
+- **Deployed APIs** via `llm-bench setup`. Codex uses streaming Responses. The built-in agent also supports Chat Completions.
 - **Local Codex CLI** with isolated per-run homes and support for an existing Codex login through the harness's local proxy.
 - **Repeatable grading** with isolated agent workspaces, graders kept outside the workspace, and reference solutions that verify each task.
 - **Batch runs and reports** with context-budget checks, configurable time limits, saved transcripts, and Markdown summaries by topic and agent.
 
 ## Quick start
 
-Use Python 3.11 or later on macOS or Linux. On Linux, install Bubblewrap (`bwrap`) and use a controller that allows unprivileged user namespaces. On macOS, the harness uses `sandbox-exec`. Clone under `~/code` so that profile hides the task repository from the agent. Individual graders may need additional tools such as `uv`, Rust, or Flutter. The Rust RGB-to-BGR example below requires Cargo. See the [controller setup](docs/cli.md#controller-setup).
+Run Codex and the graders on your Mac or Linux workstation and connect directly to llama.cpp on the same machine or on your LAN. On the controller, install Python 3.11+, the native Codex executable, and Cargo for the smoke task. Use `codex` on `PATH` or set `command` under `[agents.codex]`. Linux controllers also need Bubblewrap and unprivileged user namespaces. Clone under `~/code` for the macOS sandbox. [Controller setup](docs/cli.md#controller-setup)
 
 ```sh
 mkdir -p ~/code
 cd ~/code
 git clone git@github.com:baudcode/local-llm-benchmark.git
 cd local-llm-benchmark
-python3 -m llm_bench list
 python3 -m llm_bench check rust-rgb-to-bgr
 ```
 
-Set up a model in `models.toml`. The bundled `tsundere-12b` entry points to a local server at `http://127.0.0.1:8082/v1`. Adjust the endpoint and model ID to match your server, then run one task and view its report.
+### Connect to a running llama.cpp server
+
+Pass the endpoint, served model ID, and context window straight to `run`. For a server running on the controller, use `http://127.0.0.1:8080/v1`. For authentication, export the key in your shell and add `--api-key-env BENCH_API_KEY`. [Endpoint options](docs/cli.md#run)
 
 ```sh
-python3 -m llm_bench run rust-rgb-to-bgr --model tsundere-12b
-python3 -m llm_bench report --model tsundere-12b
+python3 -m llm_bench run rust-rgb-to-bgr --endpoint http://192.168.1.50:8080/v1 \
+  --model-id YOUR_SERVED_MODEL_ID --context-tokens 32768 --runs 1
 ```
 
-Register a deployed Responses endpoint with `setup`. Set `BENCH_API_KEY` in your shell if the endpoint requires authentication, and pass the model's context window.
+The harness writes results to `runs/direct/` by default. Pass `--model <alias>` to choose another results directory. To reuse an endpoint by name, register it once with [`llm-bench setup`](docs/cli.md#set-up-a-deployed-model).
+
+### Build and start llama.cpp over SSH
 
 ```sh
-python3 -m llm_bench setup remote-example --endpoint https://api.example.com/v1/responses \
-  --model-id provider/model-name --api-key-env BENCH_API_KEY --context-tokens 32768
-python3 -m llm_bench run rust-rgb-to-bgr --model remote-example
+test -e hardware.local.toml || cp hardware.example.toml hardware.local.toml
 ```
 
-Add `--agent codex` to `setup` to save Codex as the default or add it to `run` to select Codex for that batch. Put `codex` on `PATH` or set `command` under `[agents.codex]` to the native executable. On Linux, add `--no-sandbox` to `run` to execute agent commands directly on the controller, such as inside your own container.
+The template uses direct connections on a trusted LAN. In `hardware.local.toml`, set the SSH destination, `direct_host` to the inference host's LAN IP, and the backend. The harness uses the pinned build in `models.toml` and downloads the portable profile's weights on first use. Omit `direct_host` to route requests through an SSH tunnel. [SSH and backend setup](docs/cli.md#run-the-catalog-on-your-hardware)
 
-To run the bundled llama.cpp models on a Linux inference machine, copy `hardware.example.toml` to `hardware.local.toml` and set your default remote, SSH host, model directory, and backend. Keep the model definitions and pinned builds in `models.toml`. Either controller platform can connect to the same inference machine.
-
-```bash
-python3 -u -m llm_bench run all --model tsundere-12b-portable --model inkling-2-mini --context-tokens 32768 --runs 3 --quiet
+```sh
+ssh -o BatchMode=yes user@192.168.1.50 true
+python3 -m llm_bench run rust-rgb-to-bgr --model tsundere-12b-portable --runs 1
 ```
 
-The harness reuses the same build across the portable profiles, starts and stops each server, and verifies the requested context. See the [hardware configuration and first-run steps](docs/cli.md#run-the-catalog-on-your-hardware).
+### Run the suite
+
+```sh
+python3 -m llm_bench check all
+```
+
+Replace `rust-rgb-to-bgr` with `all` in your run command and use `--runs 3`. Use `--agent builtin` to compare against the built-in agent. With configured models, repeat `--model` to queue more models. Tasks that exceed the model's context window are skipped.
 
 ## Commands
 
@@ -126,7 +132,7 @@ base_url = "http://127.0.0.1:8082/v1"   # OpenAI-compatible endpoint (necessary)
 # model_id = "tsundere-12b"             # name that the endpoint gets; default: the table name
 # api_key_env = "OPENAI_API_KEY"        # environment variable with the API key
 # context_tokens = 32768                # default: ask a llama.cpp server
-# agent = "builtin"                     # default agent of this model
+agent = "codex"                        # default agent for this profile
 # reasoning_effort = "low"              # reasoning level; default: the default of the model
 
 [agents.codex]
@@ -140,7 +146,7 @@ A model of a Codex subscription (for example `gpt-6.2-sol`) uses `codex_login = 
 
 | Agent | Program | Wire format | Limits |
 |---|---|---|---|
-| `builtin` | `llm_bench/agents/builtin.py`: tools `bash`, `write_file`, `edit_file` and `finish` | Chat Completions | replies and time |
+| `builtin` | `llm_bench/agents/builtin.py`: tools `bash`, `write_file`, `edit_file` and `finish` | Chat Completions or Responses | replies and time |
 | `codex` | Codex CLI, `codex exec` | Responses | time only; Codex has no reply limit |
 
 Rules that are the same for each agent:

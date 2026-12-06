@@ -1,6 +1,7 @@
 """Regression tests for the managed model configuration and queue."""
 
 import io
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -120,6 +121,48 @@ class LlamaTest(unittest.TestCase):
             self.fail("benchmark should only start after verifying context")
         self.assertEqual(context.call_args.args[0].context_tokens, 0)
         stop.assert_called_once()
+
+    def test_managed_endpoint_uses_the_configured_network_path(self) -> None:
+        for direct_host, expected_url in (
+            ("", "http://127.0.0.1:49152/v1"),
+            ("192.168.1.50", "http://192.168.1.50:8080/v1"),
+            ("fd00::50", "http://[fd00::50]:8080/v1"),
+        ):
+            with (
+                self.subTest(direct_host=direct_host),
+                tempfile.TemporaryDirectory() as tmp,
+                mock.patch.object(paths, "RUNS", Path(tmp)),
+                mock.patch.object(llama, "_build", return_value="key"),
+                mock.patch.object(llama, "_available_port", return_value=49152) as available_port,
+                mock.patch.object(llama, "_wait_ready") as ready,
+                mock.patch.object(llama, "server_context", return_value=32768),
+                mock.patch.object(llama, "_stop") as stop,
+                mock.patch.object(llama.subprocess, "Popen") as start,
+                redirect_stdout(io.StringIO()),
+            ):
+                hardware = {"remotes": {"pc": {"direct_host": direct_host}}}
+                model = parse_definitions(CATALOG, hardware=hardware).model("first")
+                start.return_value.poll.return_value = None
+                with llama.llama_endpoint(model, model.llama) as endpoint:
+                    self.assertEqual(endpoint.base_url, expected_url)
+                    self.assertEqual(ready.call_args.args[1].base_url, expected_url)
+                command = start.call_args.args[0]
+                invocation = shlex.split(command[-1])
+                self.assertEqual(invocation[6:8], [direct_host or "127.0.0.1", "8080"])
+                if direct_host:
+                    available_port.assert_not_called()
+                    self.assertNotIn("-L", command)
+                    self.assertIn("ClearAllForwardings=yes", command)
+                else:
+                    available_port.assert_called_once()
+                    self.assertIn("127.0.0.1:49152:127.0.0.1:8080", command)
+                stop.assert_called_once_with(start.return_value)
+
+    def test_direct_host_requires_a_specific_ip_address(self) -> None:
+        for value in (False, "0.0.0.0", "::", "224.0.0.1", "http://192.168.1.50", "192.168.1.50:8080"):
+            hardware = {"remotes": {"pc": {"direct_host": value}}}
+            with self.subTest(value=value), self.assertRaisesRegex(DefinitionError, "direct_host"):
+                parse_definitions(CATALOG, hardware=hardware)
 
     def test_two_models_share_a_build_definition(self) -> None:
         defs = parse_definitions(CONFIG, Path("/config"))

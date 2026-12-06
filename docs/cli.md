@@ -25,6 +25,7 @@ The install must be editable, because the package reads `tasks/` and `models.tom
 |---|---|---|
 | [`list`](#list) | Show each task | no |
 | [`models`](#models) | Show each model and agent of `models.toml` | no |
+| [`setup`](#set-up-a-deployed-model) | Register a deployed Responses endpoint | no |
 | [`check`](#check) | Prove that a task is correct | no |
 | [`prepare`](#prepare) | Copy the start files of a task to a work folder | no |
 | [`grade`](#grade) | Grade a finished work folder | no |
@@ -61,7 +62,7 @@ llm-bench models
 Prints the models and the agents that `models.toml` defines. Use it to see the names that `--model` and `--agent` accept.
 
 ```
-model tsundere-12b                 agent builtin    context from the server  http://127.0.0.1:8082/v1
+model tsundere-12b                 agent codex      context from the server  http://127.0.0.1:8082/v1
 agent builtin                      kind  builtin
 agent codex                        kind  codex      /Users/.../bin/codex
 ```
@@ -125,13 +126,16 @@ Exit code: 0 for a pass, 1 for a fail.
 
 ```sh
 llm-bench context --model <name> [--agent <name>] [--context-tokens N]
+llm-bench context --endpoint <url> --model-id <served-id> --context-tokens N
 ```
 
 | Option | Default | Description |
 |---|---|---|
-| `--model` | necessary | Model name in `models.toml` |
-| `--agent` | the `agent` key of the model, then `builtin` | Agent name |
-| `--context-tokens` | model or catalog default | Override the context of a managed llama.cpp model for this check |
+| `--model` | necessary with a configured model, `direct` with `--endpoint` | Configured model name or one-off results alias |
+| `--agent` | model's configured agent, or `codex` with `--endpoint` | Agent name |
+| `--context-tokens` | model or catalog default, 32768 with `--endpoint` | Override managed context or declare the endpoint's configured context |
+
+`context` accepts the same one-off endpoint options as [`run`](#run).
 
 Measures the context that each task needs with this model and this agent:
 
@@ -156,17 +160,23 @@ A pipe or a file gets the Markdown text. See [Environment variables](#environmen
 
 ```sh
 llm-bench run <task | list | all> --model <name> [--model <name> ...] [--agent <name>] [--context-tokens N] [--runs N] [--max-steps N] [--max-minutes N] [-q]
+llm-bench run <task | list | all> --endpoint <url> --model-id <served-id> --context-tokens N
 ```
 
 | Option | Default | Description |
 |---|---|---|
-| `--model` | necessary | Model name in `models.toml`. Repeat to run the same tasks against several models in order |
-| `--agent` | the `agent` key of the model, then `builtin` | Agent name |
-| `--context-tokens` | model or catalog default | Override the context of all managed llama.cpp models in this command |
+| `--model` | necessary with configured models, `direct` with `--endpoint` | Repeat to queue configured models. With `--endpoint`, one alias names the results directory |
+| `--endpoint`, `--base-url` | none | Use a running Responses API for this batch. Accepts a base URL or full `/responses` URL |
+| `--model-id` | the alias with `--endpoint` | Model ID sent to the endpoint |
+| `--api-key-env` | none | Name of the environment variable holding the endpoint's bearer token |
+| `--agent` | model's configured agent, or `codex` with `--endpoint` | Agent name |
+| `--context-tokens` | model or catalog default, 32768 with `--endpoint` | Override managed context or declare the endpoint's configured context |
 | `--runs` | 1 | Number of runs of each task |
 | `--max-steps` | 80 | Maximum number of model replies in one run. `codex` has no reply limit and ignores it |
 | `--max-minutes` | 20 | Time limit of the agent in one run, without grading |
 | `-q`, `--quiet` | off | Show only the header, problems, the result of each run and the summary |
+
+One-off endpoints write the usual reports and transcripts. Use `setup` to save a reusable model profile.
 
 Sequence:
 
@@ -358,14 +368,16 @@ The table name of a model is also its folder name in `runs/`. To compare two rea
 
 ## Managed remote llama.cpp
 
-Use a macOS or Linux controller and a Linux inference machine reachable over SSH. The inference machine needs key-based SSH authentication with TCP forwarding, Bash 4.3+, GNU `timeout`, `flock`, and the build tools for its backend. The bundled build recipe uses Git, CMake and a C++ toolchain. Hugging Face downloads also need HTTPS support in llama.cpp.
+The catalog defaults to Codex on a macOS or Linux controller. The harness uses SSH to build or reuse llama.cpp and manage the server for the batch. The hardware template configures Codex to connect directly to the inference host on the LAN.
+
+On the Linux inference host, enable key-based SSH authentication and install Bash 4.3+, GNU `timeout`, `flock`, Git, CMake, and a C++ toolchain. Enable SSH TCP forwarding if you use the tunnel. Install the SDK for the chosen GPU backend. For the portable profiles that download weights from Hugging Face, the pinned recipe enables HTTPS with OpenSSL, so the build also needs its development headers.
 
 ### Run the catalog on your hardware
 
-Copy the [hardware template](../hardware.example.toml) to `hardware.local.toml` beside `models.toml`, then edit the SSH destination and backend.
+Copy the [hardware template](../hardware.example.toml) to `hardware.local.toml` beside `models.toml`, then edit the LAN IP, SSH destination, and backend.
 
 ```sh
-cp hardware.example.toml hardware.local.toml
+test -e hardware.local.toml || cp hardware.example.toml hardware.local.toml
 ```
 
 `models.toml` holds the shared model definitions, pinned builds, and benchmark defaults. The Git-ignored `hardware.local.toml` holds the default remote name and each machine's connection, model directory, and build backend. You can also override the shared context there.
@@ -376,13 +388,23 @@ remote = "gpu-pc"
 context_tokens = 32768
 
 [remotes.gpu-pc]
-ssh = "user@my-linux-pc"  # or an alias in ~/.ssh/config
-port = 8080              # a free loopback port on the inference machine
+ssh = "user@192.168.1.50" # or an alias in ~/.ssh/config
+direct_host = "192.168.1.50"
+port = 8080              # a free server port on the inference machine
 models_dir = "~/models"
 cmake_args = ["-DGGML_CUDA=ON"]
 ```
 
+To connect directly, set `direct_host` to an IP assigned to the inference host. The server binds to that IP and the controller calls it on `port`. The `ssh` destination can still be an alias, and SSH handles build, startup, and shutdown. Direct mode exposes an unauthenticated HTTP endpoint on that interface. Use a trusted LAN and allow the controller through the host firewall. Omit `direct_host` or set it to an empty string to use the SSH tunnel.
+
 Set `cmake_args = []` for a CPU-only build or `cmake_args = ["-DGGML_VULKAN=ON"]` for Vulkan with its SDK installed. Optional `args` under `[remotes.gpu-pc]` can set hardware-specific server flags such as `["--n-gpu-layers", "auto"]`. Portable models use the default remote in your local file. The reference `tsundere-12b-managed` profile uses the optional `workstation` remote and needs the original Docker launcher and runtime. [llama.cpp build options](https://github.com/ggml-org/llama.cpp/blob/b12977/docs/build.md)
+
+From the controller, check noninteractive SSH and the host tools using the destination you configured. If the host is new, connect interactively first to verify its host key.
+
+```sh
+ssh -o BatchMode=yes user@192.168.1.50 'bash --version && command -v git cmake c++ timeout flock'
+python3 -m llm_bench models
+```
 
 The `models` command lists profiles before hardware is configured. Running a managed profile requires its remote. External API and Codex login profiles can run without a hardware file.
 
@@ -390,7 +412,7 @@ Run one smoke task first. Run `check all` once to verify the tasks and prepare t
 
 ```sh
 python3 -m llm_bench check rust-rgb-to-bgr
-python3 -m llm_bench run rust-rgb-to-bgr --model tsundere-12b-portable
+python3 -m llm_bench run rust-rgb-to-bgr --model tsundere-12b-portable --runs 1
 python3 -m llm_bench check all
 ```
 
@@ -419,6 +441,7 @@ revision = "b12977"
 args = ["-DLLAMA_OPENSSL=ON"]
 
 [models.example]
+agent = "codex"
 build = "b12977"
 hf_repo = "owner/repository:quant"
 args = ["--parallel", "1", "--jinja"]
@@ -465,12 +488,14 @@ Rules and limits:
 ## Set up a deployed model
 
 ```sh
-llm-bench setup my-model --endpoint https://api.example.com/v1/responses
-llm-bench run rust-rgb-to-bgr --model my-model
-llm-bench run rust-rgb-to-bgr --model my-model --agent codex
+llm-bench setup lan-model --endpoint http://192.168.1.50:8080/v1 \
+  --model-id YOUR_SERVED_MODEL_ID --context-tokens 32768
+llm-bench run rust-rgb-to-bgr --model lan-model --runs 1
 ```
 
-`setup my-model` prompts for the URL if you omit `--endpoint`. It accepts either an API base URL or the full Responses URL. Set `--model-id` if the server advertises a different ID and `--context-tokens` if the model's context window differs from 32,768 tokens. For authenticated endpoints, pass `--api-key-env` with the name of the environment variable holding the API key. The profile is saved in `models.local/`. Use `setup --agent codex` to make Codex the default. Codex requires a Responses endpoint that supports streaming.
+`setup my-model` prompts for the URL if you omit `--endpoint`. It accepts either an API base URL or the full Responses URL. Set `--model-id` if the server advertises a different ID and `--context-tokens` if the configured context window differs from 32,768 tokens. For authenticated endpoints, pass `--api-key-env` with the name of the environment variable holding the API key. The profile is saved in `models.local/` and defaults to Codex. Use `setup ... --agent builtin` to save a built-in agent profile. Codex needs a Responses endpoint that streams tool calls.
+
+An already running llama.cpp server can be registered at its LAN URL or at `http://127.0.0.1:8080/v1` when it runs on the controller. For a one-off run, pass `--endpoint` to [`run`](#run) and skip registration.
 
 ## Agents
 
@@ -550,9 +575,9 @@ llm-bench run all --model my-model --runs 3
 Compare two agents on the same model:
 
 ```sh
-llm-bench run all --model tsundere-12b
-llm-bench run all --model tsundere-12b --agent codex
-llm-bench report --model tsundere-12b    # one total for each agent
+llm-bench run all --model tsundere-12b-portable
+llm-bench run all --model tsundere-12b-portable --agent builtin
+llm-bench report --model tsundere-12b-portable    # one total for each agent
 ```
 
 Do one task by hand:

@@ -46,9 +46,9 @@ LAUNCH = r"""
 set -euo pipefail
 root=$HOME/.cache/llm-bench/llama
 build=$root/$1
-server=$2 port=$3 model=$4 hf_repo=$5 alias=$6
-shift 6
-launch_args=(--host 127.0.0.1 --port "$port" --alias "$alias")
+server=$2 host=$3 port=$4 model=$5 hf_repo=$6 alias=$7
+shift 7
+launch_args=(--host "$host" --port "$port" --alias "$alias")
 if [[ -n "$hf_repo" ]]; then
     launch_args+=(--hf-repo "$hf_repo")
 else
@@ -69,8 +69,8 @@ for arg in "$@"; do
 done
 exec 9>"$root/port-$port.lock"
 flock -w 15 9
-if ( : >/dev/tcp/127.0.0.1/"$port" ) 2>/dev/null; then
-    echo "Remote port $port is already in use" >&2
+if ( : >/dev/tcp/"$host"/"$port" ) 2>/dev/null; then
+    echo "Remote port $port is already in use on $host" >&2
     exit 1
 fi
 cd "$build"
@@ -115,6 +115,8 @@ def _ssh(remote: RemoteDef, script: str, *args: str, forward: int | None = None,
     ]
     if forward is not None:
         command += ["-o", "ExitOnForwardFailure=yes", "-L", f"127.0.0.1:{forward}:127.0.0.1:{remote.port}"]
+    elif remote.direct_host:
+        command += ["-o", "ClearAllForwardings=yes"]
     remote_command = ["bash", "-c", script, "llm-bench", *args]
     if timeout is not None:
         remote_command = ["timeout", "--kill-after=5", str(timeout), *remote_command]
@@ -160,7 +162,7 @@ def _wait_ready(process: subprocess.Popen, model: ModelDef, timeout: int, log: P
             if starting and _ready(opener, model, min(2, max(0.01, deadline - time.monotonic()))) and process.poll() is None:
                 return
             time.sleep(0.25)
-    raise DefinitionError(f"server did not report model {model.model_id} within {timeout}s. See {log}")
+    raise DefinitionError(f"server at {model.base_url} did not report model {model.model_id} within {timeout}s. See {log}")
 
 
 def _ready(opener: urllib.request.OpenerDirector, model: ModelDef, timeout: float) -> bool:
@@ -188,7 +190,7 @@ def _stop(process: subprocess.Popen) -> None:
 
 @contextmanager
 def llama_endpoint(model: ModelDef, launch: LlamaLaunch) -> Iterator[ModelDef]:
-    """Keep the model server and its tunnel open for one benchmark batch."""
+    """Keep the model server available for one benchmark batch."""
     if not launch.remote.ssh:
         hint = f"define [remotes.{launch.remote_name}]" if launch.remote_name else "choose a default remote in [llama_defaults] and define it in [remotes]"
         raise DefinitionError(f"model {model.name}: {hint} in hardware.local.toml. See hardware.example.toml.")
@@ -201,13 +203,16 @@ def llama_endpoint(model: ModelDef, launch: LlamaLaunch) -> Iterator[ModelDef]:
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise DefinitionError(f"setup {launch.setup.name}: {exc}. See {log_dir / 'setup.log'}") from exc
 
-    port = _available_port()
-    endpoint = replace(model, base_url=f"http://127.0.0.1:{port}/v1", remote_session=log_dir.name)
+    remote = launch.remote
+    host = remote.direct_host or "127.0.0.1"
+    url_host = f"[{host}]" if ":" in host else host
+    forward = None if remote.direct_host else _available_port()
+    endpoint = replace(model, base_url=f"http://{url_host}:{forward or remote.port}/v1", remote_session=log_dir.name)
     log = log_dir / "server.log"
     args = launch.server_args()
-    command = _ssh(launch.remote, LAUNCH, key, launch.setup.server, str(launch.remote.port), launch.model_path, launch.hf_repo, model.model_id, *args, forward=port)
+    command = _ssh(remote, LAUNCH, key, launch.setup.server, host, str(remote.port), launch.model_path, launch.hf_repo, model.model_id, *args, forward=forward)
     with log.open("wb") as output:
-        output.write(f"Build {key}\nModel {launch.hf_repo or launch.model_path}\nArguments {shlex.join(args)}\n".encode())
+        output.write(f"Build {key}\nModel {launch.hf_repo or launch.model_path}\nListening on {host} port {remote.port}\nEndpoint {endpoint.base_url}\nArguments {shlex.join(args)}\n".encode())
         output.flush()
         try:
             process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT)
