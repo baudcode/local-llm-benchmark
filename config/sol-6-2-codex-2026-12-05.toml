@@ -1,0 +1,35 @@
+# Reference environment: Codex CLI 0.173.0 on macOS 15.6 (Apple M4 Max).
+[run]
+description = "Recorded December 5 results for the 22 published tasks. The original run used an uncommitted benchmark checkout, so its exact source revision is unavailable."
+tasks = """\
+duckdb-coco-query,\
+flutter-bootstrap,\
+flutter-replay-diary-colors,\
+flutter-replay-diary-filter-labels,\
+flutter-replay-drink-icon-contrast,\
+flutter-replay-drink-large-bottle,\
+ml-indoor-class-counts,\
+ml-indoor-class-imbalance,\
+nan-analysis,\
+nan-fix,\
+onnx-export-resnet,\
+onnx-export-vit,\
+rust-gui-hello,\
+rust-rgb-to-bgr,\
+rust-rgb-to-bgr-wasm,\
+rust-rotate-parity,\
+torch-dataset-loader,\
+yaml-broken-key,\
+yaml-broken-key-small,\
+yaml-replicas,\
+yaml-replicas-small,\
+zz-trial-b-overfit"""
+runs = 1
+max_minutes = 20
+max_steps = 80
+
+[models.sol-6-2-codex-2026-12-05]
+codex_login = "~/.codex"
+model_id = "gpt-6.2-sol"
+context_tokens = 500000
+agent = "codex"

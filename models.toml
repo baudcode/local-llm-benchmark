@@ -4,13 +4,82 @@
 #   base_url        OpenAI-compatible endpoint (necessary)
 #   model_id        model name that the endpoint gets; default: the table name
 #   api_key_env     environment variable with the API key; sent as a Bearer token
-#   context_tokens  context size; default: ask a llama.cpp server
+#   context_tokens  managed context override, or known context size of an external endpoint
 #   agent           default agent of the model; default: "builtin"
 #   reasoning_effort  reasoning level that the model gets, for example "low" or "high"; default: the default of the model
 #   codex_login     Codex home with a ChatGPT login, in place of base_url; only for the agent `codex`
+#   build           managed llama.cpp build name, in place of base_url; see docs/cli.md#managed-remote-llamacpp
+
+[llama_defaults]
+remote = "gpu-pc"
+context_tokens = 32768
+
+# Override these machine settings in hardware.local.toml.
+[remotes.gpu-pc]
+ssh = "gpu-bench"
+port = 8080
+models_dir = "~/models"
+cmake_args = ["-DGGML_CUDA=ON"]
+
+# Includes Qwen4 (#33626) and Inkling 2 Mini (#32694).
+[llama_builds.b12977]
+revision = "b12977"
+args = ["-DLLAMA_OPENSSL=ON"]
 
 [models.tsundere-12b]
 base_url = "http://127.0.0.1:8082/v1"
+
+# Existing b12844 CUDA runtime and Q4_K_M weights on workstation.
+[remotes.workstation]
+ssh = "workstation"
+port = 8080
+
+[llama_builds.b12844-workstation]
+script = "config/tsundere_setup.sh"
+
+[models.tsundere-12b-managed]
+model_id = "tsundere-12b"
+remote = "workstation"
+build = "b12844-workstation"
+model_path = "~/.local/share/tsundere-12b/TSUNDERE-12B-q4_k_m.gguf"
+args = [
+    "--cors-origins", "localhost", "-ngl", "99", "--fit", "off", "-fa", "on",
+    "-np", "1", "-ub", "256", "-ctk", "q8_0", "-ctv", "q8_0",
+    "--jinja", "--reasoning-budget", "256",
+]
+
+# Portable variant uses the shared build and downloads the same quantization.
+[models.tsundere-12b-portable]
+model_id = "tsundere-12b"
+build = "b12977"
+hf_repo = "UltimateIntent/TSUNDERE-12B:Q4_K_M"
+args = ["--parallel", "1", "--jinja", "--no-mmproj", "--reasoning-budget", "256"]
+startup_timeout_s = 43200
+
+# The downloaded Q8_0 Engram accompanies the UD-Q4_K_XL weight shard.
+# https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/main/engram/README.md
+[models.qwen4-35b-a3b]
+build = "b12977"
+model_path = "{models_dir}/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
+args = [
+    "--ple", "{models_dir}/Qwen4-35B-A3B-GGUF/engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file",
+    "--override-tensor", "per_layer_token_embd=CPU",
+    "--parallel", "1", "--jinja", "--no-mmproj", "--flash-attn", "on",
+    "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0.0",
+]
+
+# The first run downloads the quant to the remote Hugging Face cache.
+[models.inkling-2-mini]
+build = "b12977"
+hf_repo = "ggml-org/Inkling-2-Mini-GGUF:IQ4_NL"
+args = ["--parallel", "1", "--jinja", "--no-mmproj"]
+startup_timeout_s = 43200
+
+[models.tml-d24-varloop-research]
+build = "b12977"
+hf_repo = "ggml-org/TML-d24-varloop-research-GGUF:IQ4_NL"
+args = ["--parallel", "1", "--jinja", "--no-mmproj"]
+startup_timeout_s = 43200
 
 # Models of the Codex subscription. A local proxy adds the ChatGPT login of the Codex home to each request, so the
 # login stays out of the sandbox. These runs use the limits of the ChatGPT plan.

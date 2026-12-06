@@ -30,6 +30,8 @@ The install must be editable, because the package reads `tasks/` and `models.tom
 | [`grade`](#grade) | Grade a finished work folder | no |
 | [`context`](#context) | Measure the context need of each task | tokenizer; one short request for `codex` |
 | [`run`](#run) | Let an agent do tasks with a model | yes |
+| [`run --config`](#saved-experiments) | Run a saved experiment | yes |
+| [`publish`](#saved-experiments) | Generate result pages and the leaderboard | no |
 | [`report`](#report) | Write the result table of a model | no |
 | [`clean`](#clean) | Delete the work folders of earlier runs | no |
 
@@ -122,13 +124,14 @@ Exit code: 0 for a pass, 1 for a fail.
 ### `context`
 
 ```sh
-llm-bench context --model <name> [--agent <name>]
+llm-bench context --model <name> [--agent <name>] [--context-tokens N]
 ```
 
 | Option | Default | Description |
 |---|---|---|
 | `--model` | necessary | Model name in `models.toml` |
 | `--agent` | the `agent` key of the model, then `builtin` | Agent name |
+| `--context-tokens` | model or catalog default | Override the context of a managed llama.cpp model for this check |
 
 Measures the context that each task needs with this model and this agent:
 
@@ -152,13 +155,14 @@ A pipe or a file gets the Markdown text. See [Environment variables](#environmen
 ### `run`
 
 ```sh
-llm-bench run <task | list | all> --model <name> [--agent <name>] [--runs N] [--max-steps N] [--max-minutes N] [-q]
+llm-bench run <task | list | all> --model <name> [--model <name> ...] [--agent <name>] [--context-tokens N] [--runs N] [--max-steps N] [--max-minutes N] [-q]
 ```
 
 | Option | Default | Description |
 |---|---|---|
-| `--model` | necessary | Model name in `models.toml` |
+| `--model` | necessary | Model name in `models.toml`. Repeat to run the same tasks against several models in order |
 | `--agent` | the `agent` key of the model, then `builtin` | Agent name |
+| `--context-tokens` | model or catalog default | Override the context of all managed llama.cpp models in this command |
 | `--runs` | 1 | Number of runs of each task |
 | `--max-steps` | 80 | Maximum number of model replies in one run. `codex` has no reply limit and ignores it |
 | `--max-minutes` | 20 | Time limit of the agent in one run, without grading |
@@ -166,7 +170,7 @@ llm-bench run <task | list | all> --model <name> [--agent <name>] [--runs N] [--
 
 Sequence:
 
-1. **Context size.** From `context_tokens` in `models.toml`, or from the server. With no value from the two sources, the command stops.
+1. **Context size.** Managed llama.cpp verifies its configured size against the server. External endpoints use their model definition or the server's reported context.
 2. **Preflight.** The agent must get a tool call from the endpoint, the sandbox must permit writes to a work folder, and the Python environment of each task must exist. With a problem, no run starts.
 3. **For each task:** if it needs more context than the model has, it is recorded as SKIPPED. If not, the agent does it in a new work folder, and the grader grades the result.
 4. **Stop rule.** The command stops after two INVALID runs in a row.
@@ -257,7 +261,20 @@ Values of `stop=`:
 
 Exit code: 0 when the batch is complete (also when tasks fail), 2 when the preflight failed or the stop rule stopped the batch.
 
+With multiple `--model` flags, a setup, startup, or preflight failure stops that model's batch. The remaining models still run. The final summary lists incomplete batches and the command exits with 2 if any batch was incomplete.
+
 Do not start two `run` commands for the same local server at the same time. The server divides its speed between them, and the time limit then changes the results.
+
+### Saved experiments
+
+```sh
+llm-bench run --config config/<config_name>.toml
+llm-bench publish --config config/<config_name>.toml
+```
+
+A saved experiment contains one `[models.<config_name>]` definition and a `[run]` table. Use `tasks` for a comma-separated list of task IDs, `runs` for attempts per task, `max_minutes` for the agent time limit, and `max_steps` for the built-in agent's reply limit. Use an explicit task list to keep the workload fixed when new tasks are added. See the [reference config](../config/sol-6-2-codex-2026-12-05.toml).
+
+`run --config` appends to `runs/<config_name>/results.jsonl`. Start in a fresh checkout to measure a standalone rerun. `publish --config` writes `docs/results/<config_name>.md` and rebuilds [the leaderboard](leaderboard.md). Run `publish` on its own to rebuild the leaderboard from existing result pages.
 
 ### `report`
 
@@ -313,11 +330,12 @@ Keys of `[models.<name>]`:
 
 | Key | Necessary | Default | Description |
 |---|---|---|---|
-| `base_url` | yes, or `codex_login` | | OpenAI-compatible endpoint, with `/v1` |
+| `base_url` | yes, or `codex_login` or `build` | | OpenAI-compatible endpoint, with `/v1` |
+| `build` | no | none | Name of a managed llama.cpp build. See [Managed remote llama.cpp](#managed-remote-llamacpp) |
 | `codex_login` | no | none | Codex home with a ChatGPT login, for example `~/.codex`. It takes the place of `base_url`. See [Models of a Codex subscription](#models-of-a-codex-subscription) |
 | `model_id` | no | the table name | Model name that the endpoint gets |
 | `api_key_env` | no | none | Environment variable that holds the API key. It is sent as a Bearer token |
-| `context_tokens` | no | ask the server | Context size in tokens. Necessary when the server is not llama.cpp |
+| `context_tokens` | no | catalog default for managed models, otherwise ask the server | Sets the context for managed llama.cpp or declares the size of an external endpoint |
 | `agent` | no | `builtin` | Agent that `run` and `context` use without `--agent` |
 | `reasoning_effort` | no | the default of the model | Reasoning level, for example `low` or `high`. `codex` gets it as `model_reasoning_effort`; `builtin` sends it as `reasoning_effort` in each request. The permitted values are those of the model |
 
@@ -331,6 +349,71 @@ Keys of `[agents.<name>]`:
 The agents `builtin` and `codex` exist without a table. Set `command` to the Codex program itself: a wrapper on `PATH` can add tools and thus change the agent.
 
 The table name of a model is also its folder name in `runs/`. To compare two reasoning levels of one model, make one table for each level, for example `[models.sol-low]` and `[models.sol-high]` with the same `model_id`. Each result record stores the `reasoning_effort` of its run. A key that the format does not have is an error, so a typing mistake cannot go through silently.
+
+## Managed remote llama.cpp
+
+Use a macOS controller for the benchmark sandbox and a Linux inference machine reachable over SSH. The inference machine needs key-based SSH authentication with TCP forwarding, Bash 4.3+, GNU `timeout`, `flock`, and the build tools for its backend. The bundled build recipe uses Git, CMake and a C++ toolchain. Hugging Face downloads also need HTTPS support in llama.cpp.
+
+### Run the catalog on your hardware
+
+Create `hardware.local.toml` beside `models.toml`. This file is Git-ignored and can contain just the settings you want to override.
+
+```toml
+[llama_defaults]
+context_tokens = 32768
+
+[remotes.gpu-pc]
+ssh = "user@my-linux-pc"  # or an alias in ~/.ssh/config
+port = 8080              # a free loopback port on the inference machine
+models_dir = "~/models"
+cmake_args = ["-DGGML_CUDA=ON"]
+```
+
+Set `cmake_args = []` for a CPU-only build or `cmake_args = ["-DGGML_VULKAN=ON"]` for Vulkan with its SDK installed. Optional `args` under `[remotes.gpu-pc]` can set hardware-specific server flags such as `["--n-gpu-layers", "auto"]`. The catalog's portable models use this remote by default. [llama.cpp build options](https://github.com/ggml-org/llama.cpp/blob/b12977/docs/build.md)
+
+Run one smoke task first. Run `check all` once to verify the tasks and prepare their grading environments.
+
+```sh
+python3 -m llm_bench check rust-rgb-to-bgr
+python3 -m llm_bench run rust-rgb-to-bgr --model tsundere-12b-portable
+python3 -m llm_bench check all
+```
+
+Tsundere, Inkling and TML download their weights on the inference machine on first use. Qwen4 needs the weight shard and Q8_0 Engram under the configured `models_dir`. Run this on the inference machine, adapting the destination to match your local file.
+
+```sh
+hf download unsloth/Qwen4-35B-A3B-GGUF \
+  --include 'UD-Q4_K_XL/*-00001-of-00002.gguf' 'engram/*Q8_0*' \
+  --local-dir ~/models/Qwen4-35B-A3B-GGUF
+```
+
+Queue the suite once the Qwen4 files are in place.
+
+```sh
+python3 -u -m llm_bench run all --model tsundere-12b-portable --model qwen4-35b-a3b \
+  --model inkling-2-mini --model tml-d24-varloop-research --context-tokens 32768 --runs 3 --quiet
+```
+
+Context precedence is `--context-tokens`, the model's `context_tokens`, then `[llama_defaults].context_tokens` with local overrides applied. The harness passes the selected size to llama.cpp and checks the actual context per slot before running the benchmark. The CLI override applies to managed models in `run` and `context`. Saved experiments read their own config, without the local hardware overlay.
+
+### Add a model or build
+
+```toml
+[llama_builds.b12977]
+revision = "b12977"
+args = ["-DLLAMA_OPENSSL=ON"]
+
+[models.example]
+build = "b12977"
+hf_repo = "owner/repository:quant"
+args = ["--parallel", "1", "--jinja"]
+```
+
+- A model chooses a `build` and one weight source, either `hf_repo` or `model_path`. Its optional `remote` overrides the default host. A path can begin with `~/`, `/`, or `{models_dir}/`. The same path prefixes work in separate argument strings, such as a file passed to `--ple`.
+- A build pins a Git tag or commit with `revision`. It can set `repo` for a fork, `args` for build-specific CMake options, and `build_timeout_s` (default 7200). A build can instead set `script` for a custom recipe and `server` for its executable path relative to the build directory (default `build/bin/llama-server`). Remote `cmake_args` apply to the bundled recipe. The legacy `[llama_setups.*]` and `[models.*.llama]` syntax still loads.
+- Server arguments are applied in defaults, model, then remote order. Set the context with `context_tokens` rather than a raw context flag. The startup timeout (default 600 seconds) includes any weight downloads. See the [llama.cpp server documentation](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) for flags.
+- Builds are cached on each inference machine by recipe contents, executable path and effective build arguments. Models using the same build and machine options share it. Changing the context, model, or server flags reuses that build. `setup.log` records the build key and cache directory. `server.log` records the effective launch flags. Result records include the verified context and link to the launch through `remote_session`.
+- Use the same task selection, model revision and quantization, agent, context, and run limits for comparisons. Record the inference hardware and backend alongside timing results. If you rerun at a different context, use a separate checkout or model name so the result table keeps the two experiments separate.
 
 ## Models of a Codex subscription
 

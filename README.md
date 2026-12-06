@@ -42,6 +42,14 @@ context_tokens = 32768
 
 Pass `--model remote-example` to use that entry. To use the local Codex CLI, put `codex` on `PATH` or set `command` under `[agents.codex]` to the native Codex executable. An installation through a wrapper may need the native path because the sandbox supplies its own `PATH`. Select a Codex login entry from `models.toml`, or pass `--agent codex` with a Responses-compatible API model.
 
+To run the bundled llama.cpp models on another Linux inference machine, set its SSH host, model directory, backend and shared context in `hardware.local.toml`. Keep the model definitions and pinned build in `models.toml`. The benchmark controller currently uses the macOS sandbox.
+
+```bash
+python3 -u -m llm_bench run all --model tsundere-12b-portable --model inkling-2-mini --context-tokens 32768 --runs 3 --quiet
+```
+
+The harness reuses the same build across the portable profiles, starts and stops each server, and verifies the requested context. See the [hardware configuration and first-run steps](docs/cli.md#run-the-catalog-on-your-hardware).
+
 ## Commands
 
 ```sh
@@ -55,7 +63,18 @@ python3 -m llm_bench clean [--model <name>] [--yes]  # delete old work folders (
 
 Each command, option, output and exit code: [docs/cli.md](docs/cli.md).
 
-`llm_bench` uses the standard library only (Python 3.11 or later). To get the short command `llm-bench`, install the package: `uv tool install --editable .` The install must be editable, because the package reads `tasks/` and `models.toml` from the folder above it.
+`llm_bench` uses the standard library only (Python 3.11 or later). To get the short command `llm-bench`, install the package with `uv tool install --editable .` The editable install gives the package access to the repository's tasks and configuration.
+
+## Leaderboard
+
+The [leaderboard](docs/leaderboard.md) links each experiment to its per-task results and rerun configuration. Run a saved experiment and rebuild its Markdown results with the commands below.
+
+```sh
+python3 -m llm_bench run --config config/sol-6-2-codex-2026-12-05.toml
+python3 -m llm_bench publish --config config/sol-6-2-codex-2026-12-05.toml
+```
+
+Use a fresh checkout for a standalone rerun. The runner appends to `runs/<config_name>/results.jsonl`, and publishing includes the accumulated attempts. See the [experiment commands](docs/cli.md#saved-experiments) for the configuration format.
 
 ## Task format
 

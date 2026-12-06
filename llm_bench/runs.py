@@ -3,6 +3,7 @@
 import json
 import time
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 
 from llm_bench import paths
@@ -92,7 +93,7 @@ def run_model(task: Task, model: ModelDef, agent: Agent, limits: Limits, log: Ru
     Returns:
         True or False for the grade of a valid run, None when the run is not valid.
     """
-    stamp = time.strftime("%Y%m%d-%H%M%S")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     workdir = paths.WORK_ROOT / model.name / task.id / stamp / "work"
     workdir.mkdir(parents=True)
     prepare(task, workdir)
@@ -127,6 +128,9 @@ def run_model(task: Task, model: ModelDef, agent: Agent, limits: Limits, log: Ru
         "transcript": transcript.name,
         "log_tail": result.log_tail[-1200:],
     }
+    if model.remote_session:
+        record["remote_session"] = model.remote_session
+        record["context_tokens"] = limits.context_tokens
     with (out / "results.jsonl").open("a") as handle:
         handle.write(json.dumps(record) + "\n")
     report(model.name)
@@ -145,6 +149,9 @@ def skip_task(task: Task, model: ModelDef, agent: Agent, need: ContextNeed, cont
     out.mkdir(parents=True, exist_ok=True)
     reason = f"needs {need.needed:,} tokens, the model has {context_tokens:,}"
     record = {"task": task.id, "topic": task.topic, "model": model.name, "agent_name": agent.name, "stamp": time.strftime("%Y%m%d-%H%M%S"), "skipped": reason, "needed_tokens": need.needed}
+    if model.remote_session:
+        record["remote_session"] = model.remote_session
+        record["context_tokens"] = context_tokens
     with (out / "results.jsonl").open("a") as handle:
         handle.write(json.dumps(record) + "\n")
     report(model.name)

@@ -2,20 +2,92 @@
 
 import json
 import os
+import re
 import tomllib
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from llm_bench import paths
 
 AGENT_KINDS = ("builtin", "codex")
-MODEL_KEYS = {"base_url", "model_id", "api_key_env", "context_tokens", "agent", "reasoning_effort", "codex_login"}
+MODEL_KEYS = {"base_url", "model_id", "api_key_env", "context_tokens", "agent", "reasoning_effort", "codex_login", "llama"}
 AGENT_KEYS = {"kind", "command"}
+LAUNCH_KEYS = {"remote", "model_path", "hf_repo", "args", "startup_timeout_s"}
+CONTEXT_FLAGS = {"-c", "--ctx-size"}
+MANAGED_FLAGS = {
+    "--host",
+    "--port",
+    "-a",
+    "--alias",
+    "-m",
+    "--model",
+    "-mu",
+    "--model-url",
+    "-hf",
+    "-hfr",
+    "--hf-repo",
+    "-hff",
+    "--hf-file",
+    "--models-dir",
+    "--models-preset",
+    "--api-key",
+    "--api-key-file",
+}
 
 
 class DefinitionError(ValueError):
     """A definition is wrong or incomplete."""
+
+
+@dataclass(frozen=True)
+class RemoteDef:
+    """SSH destination and server port of a remote Linux host."""
+
+    ssh: str
+    port: int = 8080
+    models_dir: str = "~/models"
+    cmake_args: tuple[str, ...] = ()
+    args: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class LlamaSetup:
+    """Build recipe and executable path relative to the build directory."""
+
+    name: str
+    script: Path
+    args: tuple[str, ...]
+    server: str
+    build_timeout_s: int
+
+
+@dataclass(frozen=True)
+class LlamaLaunch:
+    """One model and its launch options on a specific remote host."""
+
+    remote: RemoteDef
+    setup: LlamaSetup
+    model_path: str
+    args: tuple[str, ...]
+    startup_timeout_s: int
+    hf_repo: str = ""
+    context_tokens: int = 0
+
+    def server_args(self) -> tuple[str, ...]:
+        """Apply a structured context size, replacing any legacy context flag."""
+        if not self.context_tokens:
+            return self.args
+        args: list[str] = []
+        remaining = iter(self.args)
+        for arg in remaining:
+            flag, equals, _ = arg.partition("=")
+            if flag.replace("_", "-") in CONTEXT_FLAGS:
+                if not equals:
+                    next(remaining, None)
+            else:
+                args.append(arg)
+        return (*args, "--ctx-size", str(self.context_tokens))
 
 
 @dataclass(frozen=True)
@@ -30,6 +102,8 @@ class ModelDef:
     agent: str = "builtin"
     reasoning_effort: str = ""
     codex_login: str = ""
+    llama: LlamaLaunch | None = None
+    remote_session: str = ""
 
     def headers(self) -> dict[str, str]:
         """Return the request headers, with the API key when the definition names one."""
@@ -78,6 +152,13 @@ def _check_keys(where: str, table: dict[str, object], known: set[str]) -> None:
         raise DefinitionError(f"{where}: unknown key {', '.join(unknown)}. Known keys: {', '.join(sorted(known))}")
 
 
+def _tables(data: dict[str, object], section: str) -> dict[str, dict[str, object]]:
+    group = data.get(section, {})
+    if not isinstance(group, dict) or any(not isinstance(table, dict) for table in group.values()):
+        raise DefinitionError(f"{section} must contain named tables")
+    return group
+
+
 def _agent(name: str, table: dict[str, object]) -> AgentDef:
     """Build one agent definition."""
     _check_keys(f"agent {name}", table, AGENT_KEYS)
@@ -98,12 +179,111 @@ def _check_login_model(name: str, table: dict[str, object], agent: AgentDef) -> 
         raise DefinitionError(f'model {name}: codex_login needs an agent of the kind codex; set agent = "codex"')
 
 
-def _model(name: str, table: dict[str, object], agents: dict[str, AgentDef]) -> ModelDef:
+def _arguments(where: str, raw: object) -> tuple[str, ...]:
+    """Read an argv array from TOML."""
+    if not isinstance(raw, list) or any(not isinstance(arg, str) or "\0" in arg for arg in raw):
+        raise DefinitionError(f"{where}: args must be an array of strings")
+    return tuple(raw)
+
+
+def _positive_int(where: str, value: object) -> int:
+    """Read a positive integer from TOML."""
+    if type(value) is not int or value < 1:
+        raise DefinitionError(f"{where} must be a positive integer")
+    return value
+
+
+def _remote(name: str, table: dict[str, object]) -> RemoteDef:
+    where = f"remote {name}"
+    _check_keys(where, table, {"ssh", "port", "models_dir", "cmake_args", "args"})
+    ssh = table.get("ssh")
+    if not isinstance(ssh, str) or not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.@:\[\]-]*", ssh):
+        raise DefinitionError(f"{where}: ssh must be an SSH host or user@host")
+    port = _positive_int(f"{where}: port", table.get("port", 8080))
+    if port > 65535:
+        raise DefinitionError(f"{where}: port must be at most 65535")
+    models_dir = table.get("models_dir", "~/models")
+    if not isinstance(models_dir, str) or not models_dir.startswith(("/", "~/")) or "\0" in models_dir:
+        raise DefinitionError(f"{where}: models_dir must be an absolute or ~/ path on the remote")
+    cmake_args = _arguments(f"{where}.cmake_args", table.get("cmake_args", []))
+    return RemoteDef(ssh, port, models_dir, cmake_args, _server_args(where, table.get("args", [])))
+
+
+def _setup(name: str, table: dict[str, object], directory: Path) -> LlamaSetup:
+    where = f"llama setup {name}"
+    _check_keys(where, table, {"script", "args", "server", "build_timeout_s", "revision", "repo"})
+    script = table.get("script", "llama_setup.sh")
+    server = table.get("server", "build/bin/llama-server")
+    if not isinstance(script, str) or not script or "\0" in script:
+        raise DefinitionError(f"{where}: script must be a local path")
+    if not isinstance(server, str) or not server or "\0" in server or Path(server).is_absolute() or ".." in Path(server).parts:
+        raise DefinitionError(f"{where}: server must be a path relative to the build directory")
+    args = _arguments(where, table.get("args", []))
+    if "revision" in table or "repo" in table:
+        revision, repo = table.get("revision"), table.get("repo", "https://github.com/ggml-org/llama.cpp.git")
+        if "script" in table or any(not isinstance(value, str) or not value or "\0" in value or value.startswith("-") for value in (revision, repo)):
+            raise DefinitionError(f"{where}: revision needs a valid Git ref and repo, and uses the bundled setup script")
+        args = (repo, revision, *args)
+    timeout = _positive_int(f"{where}: build_timeout_s", table.get("build_timeout_s", 7200))
+    return LlamaSetup(name, directory / Path(script).expanduser(), args, server, timeout)
+
+
+def _server_args(where: str, raw: object) -> tuple[str, ...]:
+    args = _arguments(where, raw)
+    for arg in args:
+        if arg.split("=", 1)[0].replace("_", "-") in MANAGED_FLAGS:
+            raise DefinitionError(f"{where}: {arg} is managed by llm-bench")
+    return args
+
+
+def _models_path(remote: RemoteDef, value: str) -> str:
+    if value.startswith("{models_dir}/"):
+        return remote.models_dir.rstrip("/") + value.removeprefix("{models_dir}")
+    return value
+
+
+def _launch(name: str, table: object, remotes: dict[str, RemoteDef], setups: dict[str, LlamaSetup], defaults: dict[str, object], directory: Path) -> LlamaLaunch:
+    where = f"model {name}.llama"
+    if not isinstance(table, dict):
+        raise DefinitionError(f"{where} must be a table")
+    _check_keys(where, table, LAUNCH_KEYS | {"setup", "context_tokens"})
+    remote, setup = table.get("remote", defaults.get("remote")), table.get("setup")
+    if not isinstance(remote, str) or remote not in remotes:
+        raise DefinitionError(f"{where}: remote must name a table in remotes")
+    if not isinstance(setup, str) or setup not in setups:
+        raise DefinitionError(f"{where}: build must name a table in llama_builds")
+    if ("model_path" in table) == ("hf_repo" in table):
+        raise DefinitionError(f"{where}: set exactly one of model_path and hf_repo")
+    path = table.get("model_path", "")
+    host = remotes[remote]
+    if isinstance(path, str):
+        path = _models_path(host, path)
+    if "model_path" in table and (not isinstance(path, str) or not path.startswith(("/", "~/")) or "\0" in path):
+        raise DefinitionError(f"{where}: model_path must be an absolute or ~/ path on the remote")
+    hf_repo = table.get("hf_repo", "")
+    if "hf_repo" in table and (not isinstance(hf_repo, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+(?::[\w.-]+)?", hf_repo, re.ASCII)):
+        raise DefinitionError(f"{where}: hf_repo must be owner/repository with an optional :quant")
+    args = (*_server_args("llama_defaults", defaults.get("args", [])), *_server_args(where, table.get("args", [])), *host.args)
+    timeout = _positive_int(f"{where}: startup_timeout_s", table.get("startup_timeout_s", 600))
+    context = table.get("context_tokens", defaults.get("context_tokens"))
+    if context is not None:
+        context = _positive_int(f"{where}: context_tokens", context)
+    build = setups[setup]
+    if host.cmake_args and build.script == directory / "llama_setup.sh":
+        build = replace(build, args=(*build.args, *host.cmake_args))
+    return LlamaLaunch(host, build, path, tuple(_models_path(host, arg) for arg in args), timeout, hf_repo, context or 0)
+
+
+def _model(name: str, table: dict[str, object], agents: dict[str, AgentDef], launch: LlamaLaunch | None) -> ModelDef:
     """Build one model definition."""
     _check_keys(f"model {name}", table, MODEL_KEYS)
     login = str(table.get("codex_login", ""))
-    if not login and not table.get("base_url"):
+    if not (login or launch or table.get("base_url")):
         raise DefinitionError(f"model {name}: base_url is necessary")
+    if launch and any(key in table for key in ("base_url", "codex_login", "api_key_env")):
+        raise DefinitionError(f"model {name}: llama supplies its own endpoint and cannot use base_url, codex_login or api_key_env")
+    if launch and (not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", name) or not str(table.get("model_id", name)) or any(c in str(table.get("model_id", name)) for c in ",\0")):
+        raise DefinitionError(f"model {name}: llama needs a filesystem-safe name and a single non-empty model_id")
     agent = str(table.get("agent", "builtin"))
     if agent not in agents:
         raise DefinitionError(f"model {name}: unknown agent {agent}. Agents: {', '.join(sorted(agents))}")
@@ -118,14 +298,17 @@ def _model(name: str, table: dict[str, object], agents: dict[str, AgentDef]) -> 
         agent=agent,
         reasoning_effort=str(table.get("reasoning_effort", "")),
         codex_login=str(Path(login).expanduser()) if login else "",
+        llama=launch,
     )
 
 
-def parse_definitions(text: str) -> Definitions:
+def parse_definitions(text: str, directory: Path = paths.ROOT, hardware: dict[str, object] | None = None) -> Definitions:
     """Parse the text of a definition file.
 
     Args:
         text: TOML text with ``[models.<name>]`` and optional ``[agents.<name>]`` tables.
+        directory: Directory containing the definition file and relative setup scripts.
+        hardware: Optional machine-specific overrides for the catalog.
 
     Returns:
         The definitions. The agents ``builtin`` and ``codex`` exist without a table.
@@ -138,16 +321,48 @@ def parse_definitions(text: str) -> Definitions:
     except tomllib.TOMLDecodeError as exc:
         raise DefinitionError(f"models.toml is not valid TOML: {exc}") from exc
     agents = {kind: AgentDef(name=kind, kind=kind) for kind in AGENT_KINDS}
-    agents |= {name: _agent(name, table) for name, table in data.get("agents", {}).items()}
-    models = {name: _model(name, table, agents) for name, table in data.get("models", {}).items()}
+    agents |= {name: _agent(name, table) for name, table in _tables(data, "agents").items()}
+    hardware = hardware or {}
+    _check_keys("hardware.local.toml", hardware, {"remotes", "llama_defaults"})
+    remote_tables = _tables(data, "remotes")
+    for name, override in _tables(hardware, "remotes").items():
+        remote_tables[name] = remote_tables.get(name, {}) | override
+    remotes = {name: _remote(name, table) for name, table in remote_tables.items()}
+    setups = {name: _setup(name, table, directory) for name, table in (_tables(data, "llama_setups") | _tables(data, "llama_builds")).items()}
+    defaults = _llama_defaults(data) | _llama_defaults(hardware)
+    models = {}
+    for name, table in _tables(data, "models").items():
+        launch_table = table.get("llama")
+        if "build" in table:
+            if "llama" in table:
+                raise DefinitionError(f"model {name}: use build or the legacy llama table")
+            launch_table = {key: table[key] for key in LAUNCH_KEYS | {"context_tokens"} if key in table}
+            launch_table["setup"] = table["build"]
+            table = {key: value for key, value in table.items() if key not in LAUNCH_KEYS | {"build"}}
+        launch = _launch(name, launch_table, remotes, setups, defaults, directory) if launch_table is not None else None
+        models[name] = _model(name, table, agents, launch)
     return Definitions(models=models, agents=agents)
 
 
-def load_definitions() -> Definitions:
+def _llama_defaults(data: dict[str, object]) -> dict[str, object]:
+    table = data.get("llama_defaults", {})
+    if not isinstance(table, dict):
+        raise DefinitionError("llama_defaults must be a table")
+    _check_keys("llama_defaults", table, {"remote", "context_tokens", "args"})
+    return table
+
+
+def load_definitions(*, use_local_hardware: bool = True) -> Definitions:
     """Read the definition file of the benchmark."""
     if not paths.MODELS_FILE.exists():
         raise DefinitionError(f"{paths.MODELS_FILE} does not exist")
-    return parse_definitions(paths.MODELS_FILE.read_text())
+    directory = paths.MODELS_FILE.parent
+    hardware_file = directory / "hardware.local.toml"
+    try:
+        hardware = tomllib.loads(hardware_file.read_text()) if use_local_hardware and hardware_file.exists() else {}
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise DefinitionError(f"{hardware_file}: {exc}") from exc
+    return parse_definitions(paths.MODELS_FILE.read_text(), directory, hardware)
 
 
 def server_context(model: ModelDef) -> int:
