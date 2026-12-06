@@ -1,0 +1,6 @@
+[project]
+name = "yaml-replicas-oracle"
+version = "0.1.0"
+description = "Pinned environment for the reference solution of the yaml-replicas task"
+requires-python = "==3.12.*"
+dependencies = ["pyyaml==6.0.2"]

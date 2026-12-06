@@ -1,0 +1,102 @@
+"""Tests of the built-in agent with a local endpoint that gives fixed replies."""
+
+import dataclasses
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from llm_bench.agents import builtin
+from llm_bench.agents.base import Limits
+from llm_bench.models import AgentDef
+from llm_bench.sandbox import Workspace
+from tests.helpers import Endpoint, tool_reply
+
+
+class Recorder:
+    """Keeps the progress calls of an agent."""
+
+    def __init__(self) -> None:
+        self.events: list[tuple[str, str, bool]] = []
+
+    def action(self, text: str, detail: str = "") -> None:
+        self.events.append(("action", f"{text} | {detail}", True))
+
+    def outcome(self, text: str, ok: bool = True) -> None:
+        self.events.append(("outcome", text, ok))
+
+    def note(self, text: str, warn: bool = False) -> None:
+        self.events.append(("note", text, not warn))
+
+
+class DescribeTest(unittest.TestCase):
+    """Short texts for the tool calls and their results."""
+
+    def test_calls(self) -> None:
+        self.assertEqual(builtin.describe_call("bash", {"command": "ls -la"}), "$ ls -la")
+        self.assertEqual(builtin.describe_call("write_file", {"path": "a.py", "content": "12345"}), "write a.py (5 characters)")
+        self.assertEqual(builtin.describe_call("edit_file", {"path": "a.py", "old_text": "x", "new_text": "y"}), "edit a.py")
+        self.assertEqual(builtin.describe_call("finish", {}), "finish")
+
+    def test_bash_results(self) -> None:
+        self.assertEqual(builtin.describe_result("bash", "hello\n[exit code 0]"), ("exit 0", True))
+        self.assertEqual(builtin.describe_result("bash", "Traceback\nValueError: bad\n\n[exit code 1]"), ("exit 1 · ValueError: bad", False))
+        self.assertEqual(builtin.describe_result("bash", "partial\n[time limit of 120 s reached, command stopped]"), ("time limit of 120 s reached", False))
+
+    def test_file_results(self) -> None:
+        self.assertEqual(builtin.describe_result("write_file", "wrote 5 characters to a.py"), ("wrote 5 characters to a.py", True))
+        self.assertEqual(builtin.describe_result("edit_file", "error: a.py is not a file"), ("error: a.py is not a file", False))
+
+
+class RunTest(unittest.TestCase):
+    """One agent run from the first reply to finish."""
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="bench-test-"))
+        self.addCleanup(shutil.rmtree, self.root)
+        self.space = Workspace(self.root, None, ("answer.txt",))
+        self.limits = Limits(max_steps=40, max_minutes=10, context_tokens=32768)
+
+    def run_with(self, replies: list[dict[str, object]]) -> tuple[Recorder, builtin.RunStats]:
+        endpoint = Endpoint(replies)
+        self.addCleanup(endpoint.close)
+        recorder = Recorder()
+        agent = builtin.BuiltinAgent(AgentDef(name="builtin", kind="builtin"))
+        stats = agent.run(self.space, endpoint.model, self.limits, self.root / "transcript.jsonl", recorder)
+        return recorder, stats
+
+    def test_request_has_the_reasoning_effort_only_when_the_definition_has_one(self) -> None:
+        plain = Endpoint([tool_reply("finish", {}, 1)])
+        self.addCleanup(plain.close)
+        builtin.chat(plain.model, [{"role": "user", "content": "x"}])
+        self.assertNotIn("reasoning_effort", plain.requests[0])
+        effort = Endpoint([tool_reply("finish", {}, 1)])
+        self.addCleanup(effort.close)
+        builtin.chat(dataclasses.replace(effort.model, reasoning_effort="low"), [{"role": "user", "content": "x"}])
+        self.assertEqual(effort.requests[0]["reasoning_effort"], "low")
+
+    def test_progress_shows_each_tool_call_and_its_result(self) -> None:
+        recorder, stats = self.run_with([tool_reply("write_file", {"path": "answer.txt", "content": "42"}, 700), tool_reply("finish", {}, 900)])
+        self.assertEqual(stats.stop_reason, "finish")
+        self.assertEqual((self.root / "answer.txt").read_text(), "42")
+        self.assertEqual(
+            recorder.events,
+            [
+                ("action", "write answer.txt (2 characters) | reply 1 · prompt 700 tokens", True),
+                ("outcome", "wrote 2 characters to answer.txt", True),
+                ("action", "finish | reply 2 · prompt 900 tokens", True),
+                ("outcome", "finished", True),
+            ],
+        )
+
+    def test_progress_shows_a_refused_finish_and_a_reply_without_a_tool_call(self) -> None:
+        text_only = {"choices": [{"message": {"role": "assistant", "content": "I am done."}}], "usage": {"prompt_tokens": 500, "completion_tokens": 5}}
+        replies = [tool_reply("finish", {}, 400), text_only, tool_reply("write_file", {"path": "answer.txt", "content": "1"}, 600), tool_reply("finish", {}, 700)]
+        recorder, stats = self.run_with(replies)
+        self.assertEqual(stats.finish_rejections, 1)
+        self.assertIn(("outcome", "refused: these answer files do not exist: answer.txt", False), recorder.events)
+        self.assertIn(("note", "reply 2 has no tool call: I am done.", False), recorder.events)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,6 @@
+topic = "rust-image"
+title = "Rust: convert an RGB image buffer with padded rows to packed BGR, with typed errors"
+human_minutes = 15
+grade_timeout_s = 300
+outputs = []
+context_files = ["src/lib.rs", "Cargo.toml"]

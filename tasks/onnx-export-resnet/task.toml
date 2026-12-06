@@ -1,0 +1,6 @@
+topic = "onnx-export"
+title = "Export ResNet-18 to ONNX with a dynamic batch axis"
+human_minutes = 12
+grade_timeout_s = 900
+outputs = ["export.py"]
+context_files = ["model.py"]

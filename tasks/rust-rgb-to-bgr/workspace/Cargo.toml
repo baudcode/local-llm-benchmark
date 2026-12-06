@@ -1,0 +1,10 @@
+[package]
+name = "rgb_bgr"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "rgb_bgr"
+path = "src/lib.rs"
+
+[dependencies]

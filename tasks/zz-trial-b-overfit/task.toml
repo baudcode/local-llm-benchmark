@@ -1,0 +1,6 @@
+topic = "training-debug"
+title = "Say which of four training runs overfit, from the train and val loss of each epoch"
+human_minutes = 10
+grade_timeout_s = 60
+outputs = ["answer.json"]
+context_files = ["run_1.csv", "run_2.csv", "run_3.csv", "run_4.csv"]

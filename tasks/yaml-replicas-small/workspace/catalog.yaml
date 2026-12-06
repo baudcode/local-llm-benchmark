@@ -1,0 +1,155 @@
+# What every service declares for itself: the deployments its application
+# binds and the production sizing each one carries. The generator reads this
+# from the service's code when it imports it; it is written out here because
+# the code is not part of this folder.
+#
+# Only services that are listed in `sand` or `stag` appear. `gpu` says whether
+# the deployment is sized for a GPU. A deployment either declares an
+# autoscaling_config (then its own num_replicas is `auto`) or a fixed
+# num_replicas with no autoscaling_config.
+services:
+  - name: studio.services.scorecard.v0.deployment
+    deployments:
+      - name: HostedScorecard
+        gpu: false
+        max_ongoing_requests: 200
+        num_replicas: auto
+        autoscaling_config: {min_replicas: 1, max_replicas: 1, target_ongoing_requests: 1}
+  - name: studio.services.mixdown.v0.deployment
+    deployments:
+      - name: Mixdown
+        gpu: false
+        max_ongoing_requests: 1
+        num_replicas: auto
+        autoscaling_config: {min_replicas: 1, max_replicas: 1, target_ongoing_requests: 1}
+  - name: studio.services.loudness.v2.deployment
+    deployments:
+      - name: LoudnessModel
+        gpu: true
+        max_ongoing_requests: 38
+        num_replicas: auto
+        autoscaling_config: {min_replicas: 6, max_replicas: 10, target_ongoing_requests: 1}
+  - name: studio.services.portal.v0.deployment
+    deployments:
+      - name: PortalPage
+        gpu: false
+        max_ongoing_requests: 200
+        num_replicas: auto
+        autoscaling_config: {min_replicas: 1, max_replicas: 1, target_ongoing_requests: 1}
+  - name: studio.services.loudness_legacy.v0.deployment
+    deployments:
+      - name: LoudnessLegacyAlias
+        gpu: false
+        max_ongoing_requests: 128
+        num_replicas: auto
+        autoscaling_config: {min_replicas: 2, max_replicas: 2, target_ongoing_requests: 64}
+  - name: studio.services.transcribe.v0.deployment
+    deployments:
+      - name: TranscriptAssembler
+        gpu: false
+        max_ongoing_requests: 5
+        num_replicas: auto
+        autoscaling_config: {min_replicas: 10, max_replicas: 32, target_ongoing_requests: 1}
+      - name: AcousticModelTorch
+        gpu: true
+        max_ongoing_requests: 32
+        num_replicas: auto
+        autoscaling_config: {min_replicas: 1, max_replicas: 3, target_ongoing_requests: 4}
+  - name: studio.services.transcribe.v1.deployment
+    deployments:
+      - name: TranscriptAssembler
+        gpu: false
+        max_ongoing_requests: 5
+        num_replicas: auto
+        autoscaling_config: {min_replicas: 10, max_replicas: 32, target_ongoing_requests: 1}
+      - name: AcousticModelOnnx
+        gpu: true
+        max_ongoing_requests: 32
+        num_replicas: auto
+        autoscaling_config: {min_replicas: 1, max_replicas: 3, target_ongoing_requests: 4}
+  - name: studio.services.chapterize.v0.deployment
+    deployments:
+      - name: ChapterizeService
+        gpu: false
+        max_ongoing_requests: 8
+        num_replicas: auto
+        autoscaling_config: {min_replicas: 2, max_replicas: 3, target_ongoing_requests: 1}
+  - name: studio.services.mastering_desk.v0.deployment
+    deployments:
+      - name: DeskIngress
+        gpu: false
+        max_ongoing_requests: 15
+        num_replicas: auto
+        autoscaling_config: {min_replicas: 4, max_replicas: 11, target_ongoing_requests: 1}
+      - name: DeskMaster
+        gpu: false
+        max_ongoing_requests: 8
+        num_replicas: auto
+        autoscaling_config: {min_replicas: 7, max_replicas: 21, target_ongoing_requests: 1}
+      - name: DeskMeters
+        gpu: false
+        max_ongoing_requests: 15
+        num_replicas: auto
+        autoscaling_config: {min_replicas: 1, max_replicas: 1, target_ongoing_requests: 1}
+      - name: DeskExport
+        gpu: false
+        max_ongoing_requests: 10
+        num_replicas: auto
+        autoscaling_config: {min_replicas: 1, max_replicas: 15, target_ongoing_requests: 1}
+  - name: studio.services.ingest.v0.deployment
+    deployments:
+      - name: Ingest
+        gpu: false
+        max_ongoing_requests: 128
+        num_replicas: auto
+        autoscaling_config: {min_replicas: 1, max_replicas: 1, target_ongoing_requests: 64}
+  - name: studio.services.waveform.v0.deployment
+    deployments:
+      - name: WaveformRender
+        gpu: false
+        max_ongoing_requests: 30
+        num_replicas: auto
+        autoscaling_config: {min_replicas: 1, max_replicas: 3, target_ongoing_requests: 1}
+  - name: studio.services.resample.v0.deployment
+    deployments:
+      - name: Resampler
+        gpu: false
+        max_ongoing_requests: 2
+        num_replicas: auto
+        autoscaling_config: {min_replicas: 10, max_replicas: 32, target_ongoing_requests: 1}
+  - name: studio.services.subtitle.v0.deployment
+    deployments:
+      - name: SubtitleProcessor
+        gpu: false
+        max_ongoing_requests: 25
+        num_replicas: auto
+        autoscaling_config: {min_replicas: 1, max_replicas: 1, target_ongoing_requests: 5}
+      - name: SubtitleTranslator
+        gpu: false
+        max_ongoing_requests: 25
+        num_replicas: auto
+        autoscaling_config: {min_replicas: 1, max_replicas: 1, target_ongoing_requests: 5}
+  - name: studio.services.queue_bridge.v0.deployment
+    deployments:
+      - name: QueuePoller
+        gpu: false
+        max_ongoing_requests: 5
+        num_replicas: 1
+        autoscaling_config: null
+      - name: QueueWorker
+        gpu: false
+        max_ongoing_requests: 10
+        num_replicas: auto
+        autoscaling_config: {min_replicas: 1, max_replicas: 4, target_ongoing_requests: 1}
+  - name: studio.services.echo_consumer.v0.deployment
+    deployments:
+      - name: QueuePoller
+        gpu: false
+        max_ongoing_requests: 5
+        num_replicas: 1
+        autoscaling_config: null
+      - name: EchoWorker
+        gpu: false
+        max_ongoing_requests: 1
+        num_replicas: 1
+        autoscaling_config: null

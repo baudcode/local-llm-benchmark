@@ -1,0 +1,139 @@
+# Activation matrix -- the single source of truth for what runs where.
+#
+# One column per environment, keyed by the config/envs/<name>.yaml stem.
+#   <int>   fixed replica count for every deployment of the service
+#   0       parked: listed and built, but idle until a request arrives
+#   auto    use the service's own autoscaling config
+#   absent  not listed in that environment at all
+#
+# Absence is not the same as 0. The generator imports every listed service and
+# the cluster builds every listed application (installing its runtime_env)
+# before any replica exists, so listing a service is never free even when it is
+# parked at 0.
+#
+# 0 is not passed through as num_replicas -- the cluster rejects that value
+# and, because a config push is atomic, one parked deployment would freeze
+# every other application at its previous version. It is emitted as
+# `num_replicas: auto` with an autoscaling floor of 0 instead, so a parked
+# service costs nothing until it is called.
+#
+# `sand-perf` and staging use on-demand GPU replicas and a CPU floor of one.
+# Environment files carry the scaling timings, limits and GPU floor overrides.
+# Staging excludes the retired subtitle API.
+#
+# To be listable a service must (a) import with the generator's own
+# requirements only and (b) declare its sizing through the config builder.
+# One service satisfies neither yet and is recorded below with the reason.
+services:
+  # Information and health endpoints only; the request API owns paid admission.
+  - name: studio.services.scorecard.v0.deployment
+    envs: {sand: 1}
+  # Stateful research worker behind this stateless facade; research and editor outputs.
+  - name: studio.services.mixdown.v0.deployment
+    envs: {sand: 1, sand-perf: 1, stag: auto}
+  # unlistable: imports a heavy framework at module level
+  - name: studio.services.loudness.v1.deployment
+    envs: {}
+  # Was a separate legacy loudness service -- the same model serves speech and
+  # music, so the separate service was dropped. Moving it renamed the app and
+  # its route, which prod still serves under the old name; that route is kept
+  # alive by the alias below, so the move is not breaking and consumers can
+  # migrate on their own schedule.
+  - name: studio.services.loudness.v2.deployment
+    envs: {sand: auto, prod: auto, sand-perf: auto, stag: auto}
+  # Portal: static landing page linking dashboards and API docs;
+  # runs no models, fixed 1 replica.
+  - name: studio.services.portal.v0.deployment
+    envs: {sand: 1, sand-perf: 1, stag: 1}
+  # Not a model: the route prod knows, forwarding to loudness/v2. It has to be
+  # listed wherever loudness/v2 is, or the old route returns 404 there. Cheap
+  # to list -- one await per request at a twentieth of a core -- and it is
+  # what makes the rename non-breaking. Drop it once no caller asks for the
+  # old route.
+  - name: studio.services.loudness_legacy.v0.deployment
+    envs: {sand: auto, prod: auto, sand-perf: 1, stag: auto}
+  - name: studio.services.transcribe.v0.deployment
+    envs: {sand: auto, sand-perf: auto, stag: auto}
+  # v1 swaps the acoustic model runtime and reuses v0's assembler class unchanged.
+  - name: studio.services.transcribe.v1.deployment
+    envs: {sand: auto, sand-perf: auto, stag: auto}
+  # The chapter model ships from the private index via extra requirements and
+  # its weights resolve through the model registry. It has never served real
+  # traffic, and CPU latency is still unmeasured on cluster hardware (its
+  # sizing assumes 15 s per request).
+  #
+  # Parked in staging: the release that qualifies it has not been cut, and a
+  # parked application still proves that the build and the runtime_env resolve.
+  - name: studio.services.chapterize.v0.deployment
+    envs: {sand: auto, sand-perf: auto, stag: 0}
+  # Serves the mastering desk client, whose browser build already points at
+  # sand-perf. sand-perf is therefore the load-bearing column here, not just a
+  # measurement one. Staging holds three of each stage for the listening test;
+  # the mastering stage alone is released back to autoscaling in stag.yaml.
+  - name: studio.services.mastering_desk.v0.deployment
+    envs: {sand: auto, sand-perf: 1, stag: 3}
+  # Both dependencies (loudness/v2, resample) are in prod, so prod is only a
+  # matter of validating this endpoint there -- add `prod: auto` when that is
+  # done.
+  - name: studio.services.ingest.v0.deployment
+    envs: {sand: auto, sand-perf: auto, stag: auto}
+  # Two replicas in staging for the duration of the rendering comparison.
+  - name: studio.services.waveform.v0.deployment
+    envs: {sand: auto, sand-perf: 1, stag: 2}
+  - name: studio.services.resample.v0.deployment
+    envs: {sand: auto, prod: auto, sand-perf: auto, stag: auto}
+  # Retired from staging; sandbox and perf retain their existing deployments.
+  - name: studio.services.subtitle.v0.deployment
+    envs: {sand: auto, sand-perf: 1}
+
+  # Terminal mixdown over the queue, not job submission and polling; a
+  # heartbeat retains the queue lease. The bridge owns the worker endpoint
+  # version. Two fixed replicas in staging; stag.yaml hands both of its
+  # deployments back to autoscaling.
+  - name: studio.services.queue_bridge.v0.deployment
+    instance_name: mixdown-bridge
+    envs: {stag: 2}
+    runtime_env:
+      env_vars:
+        BRIDGE_SERVICE_TYPE: mixdown
+        CONSUMER_NAME: mixdown-bridge
+        QUEUE_NATIVE_REDRIVE: "true"
+        QUEUE_VISIBILITY_TIMEOUT: "300"
+        QUEUE_MAX_RETRIES: "3"
+        QUEUE_MAX_INFLIGHT: "1"
+        BRIDGE_PAYLOAD_PATH: /payload
+        BRIDGE_RESPONSE_STATUS_PATH: /status
+        BRIDGE_TIMEOUT_S: "1860"
+        BRIDGE_MAX_ATTEMPTS: "1"
+        BRIDGE_MAX_RESPONSE_BYTES: "16777216"
+
+  # Two deliveries at once; the persistent evaluator owns execution and reconciliation.
+  - name: studio.services.queue_bridge.v0.deployment
+    instance_name: scorecard-bridge
+    envs: {sand: auto}
+    runtime_env:
+      env_vars:
+        BRIDGE_SERVICE_TYPE: scorecard
+        CONSUMER_NAME: scorecard-bridge
+        QUEUE_NATIVE_REDRIVE: "true"
+        QUEUE_VISIBILITY_TIMEOUT: "300"
+        QUEUE_MAX_RETRIES: "3"
+        QUEUE_MAX_INFLIGHT: "2"
+        QUEUE_CANCEL_ON_VISIBILITY_LOSS: "true"
+        BRIDGE_DURABLE_ENDPOINT: "true"
+        BRIDGE_RESPONSE_STATUS_PATH: /status
+        BRIDGE_TIMEOUT_S: "3600"
+        BRIDGE_MAX_ATTEMPTS: "1"
+        BRIDGE_MAX_RESPONSE_BYTES: "200000"
+
+  # Synthetic end-to-end fixture: authenticated request server -> queue -> harness -> topic.
+  # Parked in sandbox while the fixture's queue is being re-created.
+  - name: studio.services.echo_consumer.v0.deployment
+    envs: {sand: 0, stag: auto}
+    runtime_env:
+      env_vars:
+        CONSUMER_NAME: echo-request-server
+        QUEUE_NATIVE_REDRIVE: "true"
+        QUEUE_VISIBILITY_TIMEOUT: "300"
+        QUEUE_MAX_RETRIES: "3"
+        QUEUE_MAX_INFLIGHT: "1"

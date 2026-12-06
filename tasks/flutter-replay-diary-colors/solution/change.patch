@@ -1,0 +1,451 @@
+diff --git a/before/docs/features/diaries-data-and-recovery.md b/after/docs/features/diaries-data-and-recovery.md
+index 0be94a3..bbb68de 100644
+--- a/before/docs/features/diaries-data-and-recovery.md
++++ b/after/docs/features/diaries-data-and-recovery.md
+@@ -6,6 +6,12 @@ Users can create, rename, recolour, reorder, and filter diaries. Deleting a
+ diary requires choosing whether its entries move to another diary or move to
+ Trash. The last remaining diary cannot be deleted.
+ 
++Tap a diary's color circle or choose **Change color** in its action menu to
++pick a color. The extra circle with the edit icon opens a custom color picker
++with RGB sliders, a hex field, and a live preview. Apply saves the custom color;
++Cancel keeps the previous choice. The choice is saved with the diary. Four-digit year names use
++their last two digits in the circle (for example, **2026** displays **26**).
++
+ Open **Settings → Trash** to view soft-deleted entries and restore them.
+ Permanently emptying Trash requires confirmation.
+ 
+diff --git a/after/lib/features/diaries/custom_diary_color_dialog.dart b/after/lib/features/diaries/custom_diary_color_dialog.dart
+new file mode 100644
+index 0000000..527bdd5
+--- /dev/null
++++ b/after/lib/features/diaries/custom_diary_color_dialog.dart
+@@ -0,0 +1,121 @@
++import 'package:flutter/material.dart';
++
++class CustomDiaryColorDialog extends StatefulWidget {
++  const CustomDiaryColorDialog({super.key, required this.initialColor});
++
++  final int initialColor;
++
++  @override
++  State<CustomDiaryColorDialog> createState() => _CustomDiaryColorDialogState();
++}
++
++class _CustomDiaryColorDialogState extends State<CustomDiaryColorDialog> {
++  late int _rgb;
++  late final TextEditingController _hexController;
++  bool _validHex = true;
++
++  String get _hex => _rgb.toRadixString(16).padLeft(6, '0').toUpperCase();
++
++  @override
++  void initState() {
++    super.initState();
++    _rgb = widget.initialColor & 0xFFFFFF;
++    _hexController = TextEditingController(text: _hex);
++  }
++
++  @override
++  void dispose() {
++    _hexController.dispose();
++    super.dispose();
++  }
++
++  void _setChannel(int shift, double value) {
++    setState(() {
++      _rgb = (_rgb & ~(0xFF << shift)) | (value.round() << shift);
++      _validHex = true;
++      _hexController.text = _hex;
++    });
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final color = Color(0xFF000000 | _rgb);
++    return AlertDialog(
++      title: const Text('Custom color'),
++      content: SingleChildScrollView(
++        child: Column(
++          mainAxisSize: MainAxisSize.min,
++          children: <Widget>[
++            CircleAvatar(
++              key: const ValueKey<String>('custom-color-preview'),
++              radius: 32,
++              backgroundColor: color,
++              child: Icon(
++                Icons.edit_outlined,
++                color:
++                    ThemeData.estimateBrightnessForColor(color) ==
++                        Brightness.dark
++                    ? Colors.white
++                    : Colors.black,
++              ),
++            ),
++            const SizedBox(height: 20),
++            TextField(
++              key: const ValueKey<String>('custom-color-hex'),
++              controller: _hexController,
++              autocorrect: false,
++              enableSuggestions: false,
++              textCapitalization: TextCapitalization.characters,
++              decoration: InputDecoration(
++                labelText: 'Hex color',
++                hintText: '806BFF',
++                prefixText: '#',
++                errorText: _validHex ? null : 'Enter 6 hex digits (0–9, A–F)',
++              ),
++              onChanged: (text) {
++                final hex = text.trim().replaceFirst(RegExp(r'^#'), '');
++                setState(() {
++                  _validHex = RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(hex);
++                  if (_validHex) _rgb = int.parse(hex, radix: 16);
++                });
++              },
++            ),
++            const SizedBox(height: 12),
++            for (final channel in <(String, int)>[
++              ('Red', 16),
++              ('Green', 8),
++              ('Blue', 0),
++            ])
++              Row(
++                children: <Widget>[
++                  SizedBox(width: 48, child: Text(channel.$1)),
++                  Expanded(
++                    child: Slider(
++                      semanticFormatterCallback: (value) =>
++                          '${channel.$1} ${value.round()}',
++                      value: ((_rgb >> channel.$2) & 0xFF).toDouble(),
++                      max: 255,
++                      divisions: 255,
++                      onChanged: (value) => _setChannel(channel.$2, value),
++                    ),
++                  ),
++                ],
++              ),
++          ],
++        ),
++      ),
++      actions: <Widget>[
++        TextButton(
++          onPressed: () => Navigator.of(context).pop(),
++          child: const Text('Cancel'),
++        ),
++        FilledButton(
++          onPressed: _validHex
++              ? () => Navigator.of(context).pop(0xFF000000 | _rgb)
++              : null,
++          child: const Text('Apply'),
++        ),
++      ],
++    );
++  }
++}
+diff --git a/before/lib/features/diaries/diary_manager_screen.dart b/after/lib/features/diaries/diary_manager_screen.dart
+index ce416a9..8c3bf75 100644
+--- a/before/lib/features/diaries/diary_manager_screen.dart
++++ b/after/lib/features/diaries/diary_manager_screen.dart
+@@ -1,4 +1,5 @@
+ import 'package:flutter/material.dart';
++import 'package:photo_journal/features/diaries/custom_diary_color_dialog.dart';
+ import 'package:photo_journal/domain/diary.dart';
+ import 'package:photo_journal/state/journal_controller.dart';
+ import 'package:photo_journal/state/journal_state.dart';
+@@ -42,7 +43,11 @@ class DiaryManagerScreen extends StatelessWidget {
+           onSubmit: controller.createDiary,
+         ),
+         icon: const Icon(Icons.add),
+-        label: const Text('New diary'),
++        label: const Text('New'),
++        extendedTextStyle: Theme.of(context).textTheme.titleMedium?.copyWith(
++          fontSize: 18,
++          fontWeight: FontWeight.w600,
++        ),
+       ),
+     );
+   }
+@@ -77,22 +82,39 @@ class _DiaryCard extends StatelessWidget {
+       clipBehavior: Clip.antiAlias,
+       child: ListTile(
+         contentPadding: const EdgeInsets.only(left: 16, right: 4),
+-        leading: CircleAvatar(
+-          backgroundColor: Color(diary.colorValue),
+-          child: Text(
+-            diary.name.characters.first.toUpperCase(),
+-            style: TextStyle(
+-              color:
+-                  ThemeData.estimateBrightnessForColor(
+-                        Color(diary.colorValue),
+-                      ) ==
+-                      Brightness.dark
+-                  ? Colors.white
+-                  : Colors.black,
+-              fontWeight: FontWeight.w700,
++        leading: Tooltip(
++          message: 'Change color',
++          child: InkWell(
++            key: ValueKey<String>('diary-color-${diary.id}'),
++            customBorder: const CircleBorder(),
++            onTap: () => _showColorDialog(context, diary, controller),
++            child: CircleAvatar(
++              backgroundColor: Color(diary.colorValue),
++              child: Text(
++                RegExp(r'^\d{4}$').hasMatch(diary.name.trim())
++                    ? diary.name.trim().substring(2)
++                    : diary.name.characters.first.toUpperCase(),
++                style: TextStyle(
++                  color:
++                      ThemeData.estimateBrightnessForColor(
++                            Color(diary.colorValue),
++                          ) ==
++                          Brightness.dark
++                      ? Colors.white
++                      : Colors.black,
++                  fontWeight: FontWeight.w700,
++                  fontSize: 18,
++                ),
++              ),
+             ),
+           ),
+         ),
++        titleTextStyle: Theme.of(
++          context,
++        ).textTheme.titleMedium?.copyWith(fontSize: 18),
++        subtitleTextStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
++          color: Theme.of(context).colorScheme.onSurfaceVariant,
++        ),
+         title: Row(
+           children: <Widget>[
+             Flexible(child: Text(diary.name, overflow: TextOverflow.ellipsis)),
+@@ -120,6 +142,8 @@ class _DiaryCard extends StatelessWidget {
+               tooltip: 'Actions for ${diary.name}',
+               onSelected: (action) {
+                 switch (action) {
++                  case _DiaryAction.color:
++                    _showColorDialog(context, diary, controller);
+                   case _DiaryAction.rename:
+                     _showNameDialog(
+                       context,
+@@ -143,6 +167,14 @@ class _DiaryCard extends StatelessWidget {
+                 }
+               },
+               itemBuilder: (context) => <PopupMenuEntry<_DiaryAction>>[
++                const PopupMenuItem<_DiaryAction>(
++                  value: _DiaryAction.color,
++                  child: ListTile(
++                    contentPadding: EdgeInsets.zero,
++                    leading: Icon(Icons.palette_outlined),
++                    title: Text('Change color'),
++                  ),
++                ),
+                 const PopupMenuItem<_DiaryAction>(
+                   value: _DiaryAction.rename,
+                   child: ListTile(
+@@ -205,7 +237,91 @@ class _DiaryCard extends StatelessWidget {
+   }
+ }
+ 
+-enum _DiaryAction { rename, archive, unarchive, delete }
++enum _DiaryAction { color, rename, archive, unarchive, delete }
++
++Future<void> _showColorDialog(
++  BuildContext context,
++  Diary diary,
++  JournalController controller,
++) async {
++  const palette = <int, String>{
++    0xFF806BFF: 'Purple',
++    0xFFDB6D98: 'Pink',
++    0xFFE58D45: 'Orange',
++    0xFFD4B54C: 'Yellow',
++    0xFF519582: 'Green',
++    0xFF5285BD: 'Blue',
++    0xFFA878B5: 'Lilac',
++    0xFF8C7970: 'Brown',
++  };
++  final colors = <int, String>{
++    if (!palette.containsKey(diary.colorValue))
++      diary.colorValue: 'Current color',
++    ...palette,
++  };
++  final selected = await showDialog<int>(
++    context: context,
++    builder: (context) => AlertDialog(
++      title: const Text('Diary color'),
++      content: SingleChildScrollView(
++        child: Wrap(
++          spacing: 12,
++          runSpacing: 12,
++          children:
++              colors.entries.map<Widget>((entry) {
++                final color = Color(entry.key);
++                return Semantics(
++                  selected: entry.key == diary.colorValue,
++                  child: IconButton.filled(
++                    key: ValueKey<String>('diary-color-option-${entry.key}'),
++                    tooltip: entry.value,
++                    style: IconButton.styleFrom(
++                      backgroundColor: color,
++                      foregroundColor:
++                          ThemeData.estimateBrightnessForColor(color) ==
++                              Brightness.dark
++                          ? Colors.white
++                          : Colors.black,
++                      fixedSize: const Size(52, 52),
++                    ),
++                    onPressed: () => Navigator.of(context).pop(entry.key),
++                    icon: Icon(
++                      entry.key == diary.colorValue ? Icons.check : null,
++                    ),
++                  ),
++                );
++              }).toList()..add(
++                IconButton.filledTonal(
++                  tooltip: 'Custom color',
++                  style: IconButton.styleFrom(fixedSize: const Size(52, 52)),
++                  icon: const Icon(Icons.edit_outlined),
++                  onPressed: () async {
++                    final customColor = await showDialog<int>(
++                      context: context,
++                      builder: (_) => CustomDiaryColorDialog(
++                        initialColor: diary.colorValue,
++                      ),
++                    );
++                    if (customColor != null && context.mounted) {
++                      Navigator.of(context).pop(customColor);
++                    }
++                  },
++                ),
++              ),
++        ),
++      ),
++      actions: <Widget>[
++        TextButton(
++          onPressed: () => Navigator.of(context).pop(),
++          child: const Text('Cancel'),
++        ),
++      ],
++    ),
++  );
++  if (selected != null && context.mounted) {
++    controller.setDiaryColor(diary.id, selected);
++  }
++}
+ 
+ Future<void> _showNameDialog(
+   BuildContext context, {
+diff --git a/before/lib/state/journal_controller.dart b/after/lib/state/journal_controller.dart
+index 33e79f7..4e99d54 100644
+--- a/before/lib/state/journal_controller.dart
++++ b/after/lib/state/journal_controller.dart
+@@ -332,6 +332,21 @@ class JournalController extends ValueNotifier<JournalState> {
+     return diary;
+   }
+ 
++  void setDiaryColor(String id, int colorValue) {
++    final diary = value.diaryById(id);
++    if (diary == null || diary.colorValue == colorValue) return;
++    value = value.copyWith(
++      diaries: value.diaries
++          .map(
++            (diary) =>
++                diary.id == id ? diary.copyWith(colorValue: colorValue) : diary,
++          )
++          .toList(),
++    );
++    _diariesDirty = true;
++    _schedulePersist();
++  }
++
+   void renameDiary(String id, String name) {
+     final trimmedName = name.trim();
+     if (trimmedName.isEmpty) return;
+diff --git a/before/test/features/diaries/diary_manager_screen_test.dart b/after/test/features/diaries/diary_manager_screen_test.dart
+index ac8bc8a..a740cda 100644
+--- a/before/test/features/diaries/diary_manager_screen_test.dart
++++ b/after/test/features/diaries/diary_manager_screen_test.dart
+@@ -6,6 +6,83 @@ import 'package:photo_journal/state/journal_controller.dart';
+ import 'package:provider/provider.dart';
+ 
+ void main() {
++  testWidgets('custom color validates input and survives reload', (
++    tester,
++  ) async {
++    final store = MemoryJournalStore();
++    final controller = JournalController(store: store);
++    addTearDown(controller.dispose);
++    final diary = controller.createDiary('Custom');
++    await tester.pumpWidget(_TestApp(controller: controller));
++    await tester.tap(find.byKey(ValueKey<String>('diary-color-${diary.id}')));
++    await tester.pumpAndSettle();
++    await tester.tap(find.byTooltip('Custom color'));
++    await tester.pumpAndSettle();
++    final hexField = find.byKey(const ValueKey<String>('custom-color-hex'));
++    await tester.enterText(hexField, 'invalid');
++    await tester.pump();
++    expect(
++      tester
++          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Apply'))
++          .onPressed,
++      isNull,
++    );
++    await tester.enterText(hexField, '#12ab34');
++    await tester.pump();
++    await tester.tap(find.text('Apply'));
++    await tester.pumpAndSettle();
++    expect(controller.value.diaryById(diary.id)!.colorValue, 0xFF12AB34);
++    await controller.flush();
++    final reloaded = JournalController(store: store);
++    addTearDown(reloaded.dispose);
++    await reloaded.initialize();
++    expect(reloaded.value.diaryById(diary.id)!.colorValue, 0xFF12AB34);
++
++    await tester.tap(find.byKey(ValueKey<String>('diary-color-${diary.id}')));
++    await tester.pumpAndSettle();
++    expect(find.byTooltip('Current color'), findsOneWidget);
++    await tester.tap(find.byTooltip('Custom color'));
++    await tester.pumpAndSettle();
++    await tester.enterText(hexField, 'FFFFFF');
++    await tester.tap(find.text('Cancel').last);
++    await tester.pumpAndSettle();
++    expect(find.text('Diary color'), findsOneWidget);
++    expect(controller.value.diaryById(diary.id)!.colorValue, 0xFF12AB34);
++    await tester.tap(find.text('Cancel'));
++    await tester.pumpAndSettle();
++  });
++
++  testWidgets('changes a diary color and keeps it after reload', (
++    tester,
++  ) async {
++    final store = MemoryJournalStore();
++    final controller = JournalController(store: store);
++    addTearDown(controller.dispose);
++    final diary = controller.createDiary('2026');
++    await tester.pumpWidget(_TestApp(controller: controller));
++
++    expect(find.text('26'), findsOneWidget);
++    await tester.tap(find.byKey(ValueKey<String>('diary-color-${diary.id}')));
++    await tester.pumpAndSettle();
++    await tester.tap(find.byTooltip('Blue'));
++    await tester.pumpAndSettle();
++    expect(controller.value.diaryById(diary.id)!.colorValue, 0xFF5285BD);
++
++    await controller.flush();
++    final reloaded = JournalController(store: store);
++    addTearDown(reloaded.dispose);
++    await reloaded.initialize();
++    expect(reloaded.value.diaryById(diary.id)!.colorValue, 0xFF5285BD);
++
++    await tester.tap(find.byKey(ValueKey<String>('diary-actions-${diary.id}')));
++    await tester.pumpAndSettle();
++    await tester.tap(find.text('Change color'));
++    await tester.pumpAndSettle();
++    await tester.tap(find.text('Cancel'));
++    await tester.pumpAndSettle();
++    expect(controller.value.diaryById(diary.id)!.colorValue, 0xFF5285BD);
++  });
++
+   testWidgets('creates a named diary', (tester) async {
+     final controller = _controller();
+     addTearDown(controller.dispose);

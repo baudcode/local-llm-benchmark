@@ -1,0 +1,107 @@
+[
+  {
+    "id": "q01",
+    "environment": "stag",
+    "application": "waveform_v0",
+    "deployment": "WaveformRender",
+    "field": "num_replicas",
+    "question": "What is the generated num_replicas of deployment WaveformRender of application waveform_v0 in environment stag?"
+  },
+  {
+    "id": "q02",
+    "environment": "sand",
+    "application": "scorecard-bridge",
+    "deployment": "QueueWorker",
+    "field": "autoscaling_enabled",
+    "question": "Is autoscaling on for deployment QueueWorker of application scorecard-bridge in environment sand?"
+  },
+  {
+    "id": "q03",
+    "environment": "stag",
+    "application": "chapterize_v0",
+    "deployment": "ChapterizeService",
+    "field": "min_replicas",
+    "question": "What is the generated autoscaling min_replicas of deployment ChapterizeService of application chapterize_v0 in environment stag?"
+  },
+  {
+    "id": "q04",
+    "environment": "sand",
+    "application": "mastering_desk_v0",
+    "deployment": "DeskMaster",
+    "field": "max_replicas",
+    "question": "What is the generated autoscaling max_replicas of deployment DeskMaster of application mastering_desk_v0 in environment sand?"
+  },
+  {
+    "id": "q05",
+    "environment": "stag",
+    "application": "transcribe_v1",
+    "deployment": "TranscriptAssembler",
+    "field": "max_replicas",
+    "question": "What is the generated autoscaling max_replicas of deployment TranscriptAssembler of application transcribe_v1 in environment stag?"
+  },
+  {
+    "id": "q06",
+    "environment": "stag",
+    "application": "subtitle_v0",
+    "deployment": null,
+    "field": "listed",
+    "question": "Is application subtitle_v0 listed in environment stag?"
+  },
+  {
+    "id": "q07",
+    "environment": "sand",
+    "application": "loudness_v2",
+    "deployment": "LoudnessModel",
+    "field": "max_replicas",
+    "question": "What is the generated autoscaling max_replicas of deployment LoudnessModel of application loudness_v2 in environment sand?"
+  },
+  {
+    "id": "q08",
+    "environment": "stag",
+    "application": "mastering_desk_v0",
+    "deployment": "DeskMaster",
+    "field": "num_replicas",
+    "question": "What is the generated num_replicas of deployment DeskMaster of application mastering_desk_v0 in environment stag?"
+  },
+  {
+    "id": "q09",
+    "environment": "stag",
+    "application": "mixdown-bridge",
+    "deployment": "QueuePoller",
+    "field": "num_replicas",
+    "question": "What is the generated num_replicas of deployment QueuePoller of application mixdown-bridge in environment stag?"
+  },
+  {
+    "id": "q10",
+    "environment": "sand",
+    "application": "echo_consumer_v0",
+    "deployment": "EchoWorker",
+    "field": "max_replicas",
+    "question": "What is the generated autoscaling max_replicas of deployment EchoWorker of application echo_consumer_v0 in environment sand?"
+  },
+  {
+    "id": "q11",
+    "environment": "stag",
+    "application": "mixdown-bridge",
+    "deployment": null,
+    "field": "env_var",
+    "variable": "QUEUE_MAX_INFLIGHT",
+    "question": "What is the value of environment variable QUEUE_MAX_INFLIGHT in the generated environment of application mixdown-bridge in environment stag?"
+  },
+  {
+    "id": "q12",
+    "environment": "sand",
+    "application": "ingest_v0",
+    "deployment": "Ingest",
+    "field": "target_ongoing_requests",
+    "question": "What is the generated autoscaling target_ongoing_requests of deployment Ingest of application ingest_v0 in environment sand?"
+  },
+  {
+    "id": "q13",
+    "environment": "stag",
+    "application": "portal_v0",
+    "deployment": "PortalPage",
+    "field": "max_replicas",
+    "question": "What is the generated autoscaling max_replicas of deployment PortalPage of application portal_v0 in environment stag?"
+  }
+]

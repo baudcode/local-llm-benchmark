@@ -1,0 +1,6 @@
+topic = "rust-image"
+title = "Compile the Rust RGB-to-BGR converter to WebAssembly and call it from Node.js"
+human_minutes = 30
+grade_timeout_s = 600
+outputs = ["build.sh", "pkg/rgb_bgr.js"]
+context_files = ["src/lib.rs", "Cargo.toml"]

@@ -1,0 +1,6 @@
+{
+  "has_distribution_issues": true,
+  "largest_class": "fireextinguisher",
+  "smallest_class": "printer",
+  "imbalance_ratio": 20.79
+}

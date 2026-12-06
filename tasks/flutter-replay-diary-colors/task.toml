@@ -1,0 +1,7 @@
+topic = "flutter-replay"
+title = "Diary app: change the color of a diary, with a custom color"
+human_minutes = 60
+grade_timeout_s = 900
+source_session = "D4"
+outputs = ["app_out.zip"]
+context_files = ["app.zip:lib/features/diaries/diary_manager_screen.dart", "app.zip:lib/state/journal_controller.dart"]

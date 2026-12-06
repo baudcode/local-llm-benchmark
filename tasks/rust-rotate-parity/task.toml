@@ -1,0 +1,6 @@
+topic = "rust-port"
+title = "Port the panorama warp sampler from Python (NumPy + SciPy) to Rust with bit-exact output"
+human_minutes = 90
+grade_timeout_s = 600
+outputs = []
+context_files = ["reference.py", "rust_warp.py", "src/lib.rs", "Cargo.toml"]

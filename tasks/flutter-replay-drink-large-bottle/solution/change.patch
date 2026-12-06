@@ -1,0 +1,166 @@
+diff --git a/before/lib/app/formatters.dart b/after/lib/app/formatters.dart
+index c199d51..a4618bb 100644
+--- a/before/lib/app/formatters.dart
++++ b/after/lib/app/formatters.dart
+@@ -36,6 +36,10 @@ String localizedDrinkName(
+       l10n.largeWaterPreset,
+     ),
+     'coffee-200' => (<String>{'Coffee', 'Kaffee'}, l10n.coffeePreset),
++    'water-1000' => (
++      <String>{'Large bottle', 'Große Flasche'},
++      l10n.largeBottlePreset,
++    ),
+     _ => null,
+   };
+   return preset != null && preset.$1.contains(storedName)
+diff --git a/before/lib/data/app_database.dart b/after/lib/data/app_database.dart
+index a5d677d..4073e38 100644
+--- a/before/lib/data/app_database.dart
++++ b/after/lib/data/app_database.dart
+@@ -83,6 +83,15 @@ final class AppDatabase {
+       sortOrder: 2,
+       isPinned: true,
+     ),
++    Drink(
++      id: 'water-1000',
++      name: 'Large bottle',
++      iconKey: 'bottle_large',
++      colorArgb: 0xff80cbc4,
++      volumeMl: 1000,
++      sortOrder: 3,
++      isPinned: true,
++    ),
+   ];
+ 
+   final Database _database;
+@@ -604,6 +613,30 @@ ORDER BY as_drunk_ml DESC, display_name COLLATE NOCASE ASC
+         ) ??
+         0;
+     if (count == 0) await _insertDefaultDrinks(_database);
++    // Add the new preset to existing libraries without overwriting edits,
++    // pin preferences, or an archived copy on subsequent launches.
++    final largeBottle = defaultDrinks.singleWhere(
++      (drink) => drink.id == 'water-1000',
++    );
++    await _database.rawInsert(
++      '''
++INSERT OR IGNORE INTO drinks (
++  id, name, icon_key, color_argb, volume_ml, hydration_factor,
++  sort_order, is_pinned, is_archived
++) VALUES (?, ?, ?, ?, ?, ?,
++  (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM drinks), ?, ?)
++''',
++      <Object?>[
++        largeBottle.id,
++        largeBottle.name,
++        largeBottle.iconKey,
++        largeBottle.colorArgb,
++        largeBottle.volumeMl,
++        largeBottle.hydrationFactor,
++        _boolInt(largeBottle.isPinned),
++        _boolInt(largeBottle.isArchived),
++      ],
++    );
+   }
+ 
+   /// Corrects old beer-glass icons for built-in presets without changing
+diff --git a/before/lib/l10n/app_de.arb b/after/lib/l10n/app_de.arb
+index ace0952..ccde7f6 100644
+--- a/before/lib/l10n/app_de.arb
++++ b/after/lib/l10n/app_de.arb
+@@ -238,6 +238,8 @@
+   "drinkIconSmallGlass": "Kleines Glas",
+   "drinkIconLargeGlass": "Großes Glas",
+   "drinkIconBottle": "Flasche",
++  "drinkIconLargeBottle": "Große Flasche (1 L)",
++  "largeBottlePreset": "Große Flasche",
+   "drinkIconCoffee": "Kaffeetasse",
+   "drinkIconTea": "Teetasse",
+   "drinkIconJuice": "Saft / Cocktail",
+diff --git a/before/lib/l10n/app_en.arb b/after/lib/l10n/app_en.arb
+index 53e4709..c0060ed 100644
+--- a/before/lib/l10n/app_en.arb
++++ b/after/lib/l10n/app_en.arb
+@@ -241,6 +241,8 @@
+   "drinkIconSmallGlass": "Small glass",
+   "drinkIconLargeGlass": "Large glass",
+   "drinkIconBottle": "Bottle",
++  "drinkIconLargeBottle": "Large bottle (1 L)",
++  "largeBottlePreset": "Large bottle",
+   "drinkIconCoffee": "Coffee cup",
+   "drinkIconTea": "Tea cup",
+   "drinkIconJuice": "Juice / cocktail",
+diff --git a/before/lib/ui/components/drink_icon.dart b/after/lib/ui/components/drink_icon.dart
+index 6f9a1b6..a76df42 100644
+--- a/before/lib/ui/components/drink_icon.dart
++++ b/after/lib/ui/components/drink_icon.dart
+@@ -7,6 +7,7 @@ const drinkIconKeys = [
+   'glass_small',
+   'glass_large',
+   'bottle',
++  'bottle_large',
+   'coffee',
+   'tea',
+   'juice',
+@@ -17,6 +18,7 @@ String drinkIconLabel(AppLocalizations l10n, String key) => switch (key) {
+   'glass_small' => l10n.drinkIconSmallGlass,
+   'glass_large' => l10n.drinkIconLargeGlass,
+   'bottle' => l10n.drinkIconBottle,
++  'bottle_large' => l10n.drinkIconLargeBottle,
+   'coffee' => l10n.drinkIconCoffee,
+   'tea' => l10n.drinkIconTea,
+   'juice' => l10n.drinkIconJuice,
+@@ -36,13 +38,14 @@ class DrinkIcon extends StatelessWidget {
+   Widget build(BuildContext context) => SizedBox.square(
+     dimension: size,
+     child: Center(
+-      child: iconKey == 'bottle'
++      child: iconKey == 'bottle' || iconKey == 'bottle_large'
+           ? CustomPaint(
+               size: Size.square(size),
+               painter: _BottleIconPainter(
+                 color ??
+                     IconTheme.of(context).color ??
+                     Theme.of(context).colorScheme.onSurface,
++                isLarge: iconKey == 'bottle_large',
+               ),
+             )
+           : Icon(
+@@ -63,14 +66,21 @@ class DrinkIcon extends StatelessWidget {
+ 
+ /// A capped water bottle, drawn in the same 24-point grid as Material icons.
+ class _BottleIconPainter extends CustomPainter {
+-  const _BottleIconPainter(this.color);
++  const _BottleIconPainter(this.color, {this.isLarge = false});
+ 
+   final Color color;
++  final bool isLarge;
+ 
+   @override
+   void paint(Canvas canvas, Size size) {
+     canvas.save();
+     canvas.scale(size.width / 24, size.height / 24);
++    // A wider body distinguishes the litre bottle even at shortcut size.
++    if (isLarge) {
++      canvas.translate(12, 0);
++      canvas.scale(1.3, 1);
++      canvas.translate(-12, 0);
++    }
+     final paint = Paint()
+       ..color = color
+       ..style = PaintingStyle.stroke
+@@ -98,10 +108,13 @@ class _BottleIconPainter extends CustomPainter {
+     canvas.drawPath(body, paint);
+     canvas.drawLine(const Offset(7, 12), const Offset(17, 12), paint);
+     canvas.drawLine(const Offset(7, 18), const Offset(17, 18), paint);
++    if (isLarge) {
++      canvas.drawLine(const Offset(7, 15), const Offset(17, 15), paint);
++    }
+     canvas.restore();
+   }
+ 
+   @override
+   bool shouldRepaint(_BottleIconPainter oldDelegate) =>
+-      oldDelegate.color != color;
++      oldDelegate.color != color || oldDelegate.isLarge != isLarge;
+ }

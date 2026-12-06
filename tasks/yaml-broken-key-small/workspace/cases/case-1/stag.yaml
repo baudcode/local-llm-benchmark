@@ -1,0 +1,191 @@
+# Staging carries the sandbox perf workloads with reduced idle capacity.
+# GPU deployments scale from zero on demand; CPU deployments keep one replica.
+# The exception is the GPU models the mixdown worker calls: each keeps one warm
+# replica, because a cold start is 3-4 minutes per model and the worker's
+# 30-minute budget does not wait for it. See "Mixdown warm floor" below.
+# Cold starts of every other GPU deployment are outside the warm latency targets.
+# Images stay pinned to the staging registry; do not copy sand's image tag.
+#
+# The multiplier is half of production for the listening test. It only moves
+# values a service sizes for itself; the explicit floors and ceilings below
+# are written as they should land.
+traffic_multiplier: 0.5
+health_check_timeout_s: 60
+
+# Deploys to this environment are held outside the weekday window.
+rollout_window: weekdays
+
+# Match the live GPU workers when accounting for model memory. Faster matching
+# still needs profiling; fractional memory is not compute capacity.
+accelerator: A10G
+
+env_vars:
+  RELEASE_CHANNEL: staging
+  TELEMETRY_EXPORTER_ENDPOINT: "http://staging-collector.telemetry.svc.cluster.local:4318"
+  # Rebuild apps once so the cluster clears cached CPU per-node limits.
+  STAGING_CPU_LAYOUT: baseline-v1
+  MIXDOWN_WORKER_URL: "http://mixdown-stag.serving.svc.cluster.local:8000/mixdown/v0"
+  CLUSTER_DASHBOARD_URL: "https://dashboard-stag.example.internal"
+
+# Keep CPU assembly and resampling work off GPU workers. These groups
+# already use the dedicated on-demand group, which scales independently.
+# Compact scheduling misaccounts per-deployment implicit node limits.
+# CPU and memory budgets provide admission; allow CPU replicas to share nodes.
+cpu_max_replicas_per_node: null
+
+cpu_ray_actor_options:
+  # Low-traffic staging uses one native thread per CPU actor; compute stages
+  # reserve one whole core below and orchestration uses a fifth of a core.
+  num_cpus: 0.2
+  memory: 536870912
+  runtime_env:
+    env_vars:
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      NUMEXPR_NUM_THREADS: "1"
+  resources:
+    staging_cpu_workers: 0.001
+
+# Request-processing CPU deployments scale from one. Static pages stay fixed.
+# The cost profile targets two 8-vCPU workers. CPU-heavy stages use one native
+# thread; CPU and memory exceptions reflect measured replica peaks.
+# Concurrency is bounded below; bursts scale replicas and workers independently.
+# GPU deployments override the floor below and use auto in the activation matrix.
+autoscaling_config:
+  min_replicas: 1
+  max_replicas: 10
+  target_ongoing_requests: 1
+  metrics_interval_s: 1
+  look_back_period_s: 5
+  upscale_delay_s: 1
+  downscale_delay_s: 300
+
+# CPU memory reservations include previously unbudgeted page and orchestration actors.
+# This is a staging cost profile, not a warm latency qualification.
+overrides:
+  # Integration workers retain one replica during the rollout.
+  scorecard-bridge/QueueWorker:
+    num_replicas: 1
+  mixdown_v0/Mixdown:
+    ray_actor_options:
+      num_cpus: 0.1
+      memory: 536870912
+  # Mixdown warm floor: the GPU models the worker depends on keep one replica
+  # each -- SpeakerEmbedderOnnx and LoudnessModel. Their CPU halves (Resampler,
+  # SpeakerTurns) already start from one. FingerprintAligner and DenseMatcher
+  # stay at zero: that dependency is optional and the matcher reserves a whole
+  # GPU. A dependency that moves to another deployment moves its floor with it.
+  SpeakerEmbedderOnnx:
+    autoscaling_config:
+      min_replicas: 1
+      target_ongoing_requests: 5
+  LoudnessModel:
+    autoscaling_config:
+      min_replicas: 1
+    max_ongoing_requests: 1
+  SpeakerTurns:
+    autoscaling_config:
+      min_replicas: 1
+    max_ongoing_requests: 1
+    ray_actor_options:
+      memory: 1342177280
+  ChapterizeService:
+    autoscaling_config:
+      min_replicas: 1
+    max_ongoing_requests: 1
+    ray_actor_options:
+      num_cpus: 1
+      memory: 2147483648
+  # Parked in the matrix; the ceiling is kept ready for the release.
+  chapterize_v0/ChapterizeService:
+    autoscaling_config:
+      max_replicas: 3
+  Resampler:
+    autoscaling_config:
+      min_replicas: 1
+    max_ongoing_requests: 1
+    ray_actor_options:
+      num_cpus: 1
+      memory: 3221225472
+  FingerprintAligner:
+    autoscaling_config:
+      min_replicas: 0
+    max_ongoing_requests: 1
+    ray_actor_options:
+      num_gpus: 1
+  SpeechMusicModel:
+    autoscaling_config:
+      min_replicas: 0
+  AcousticModelTorch:
+    autoscaling_config:
+      min_replicas: 0
+  AcousticModelOnnx:
+    autoscaling_config:
+      min_replicas: 0
+  SilenceModel:
+    autoscaling_config:
+      min_replicas: 0
+  DenseMatcher:
+    autoscaling_config:
+      min_replicas: 0
+  SparseMatcher:
+    ray_actor_options:
+      num_cpus: 1
+      memory: 1342177280
+    max_ongoing_requests: 1
+  SilenceRegions:
+    ray_actor_options:
+      memory: 805306368
+    max_ongoing_requests: 1
+  FingerprintService:
+    ray_actor_options:
+      memory: 939524096
+    max_ongoing_requests: 1
+  # The assembler is the CPU half of both transcribe versions. Both hold two
+  # to six replicas; v1 carries the comparison traffic and starts from four.
+  TranscriptAssembler:
+    autoscaling_config:
+      min_replicas: 2
+      max_replicas: 6
+    max_ongoing_requests: 1
+  transcribe_v1/TranscriptAssembler:
+    autoscaling_config:
+      min_replicas: 4
+  PortalPage:
+    ray_actor_options:
+      memory: 268435456
+
+# Staging owns its queues, history and private payloads.
+application_env_vars:
+  loudness_v2:
+    # Moves to the sandbox default only after a paired shadow run on production audio.
+    LOUDNESS_V2_DEFAULT_MODEL: blend-7c1e55aa
+  echo_consumer_v0:
+    HISTORY_STORE_BUCKET: request-history-staging
+    HISTORY_STORE_ENVIRONMENT: staging
+    HISTORY_STORE_REGION: region-east
+    HISTORY_STORE_CACHE_HOST: cache.serving.svc.cluster.local
+    TELEMETRY_ENDPOINT: http://staging-collector.telemetry.svc.cluster.local:4318
+    QUEUE_URL: https://queue.example.internal/staging/echo-input
+    QUEUE_DLQ_URL: https://queue.example.internal/staging/echo-dlq
+    QUEUE_REGION: region-east
+    TOPIC_ID: topic://staging/output
+    TOPIC_REGION: region-east
+    ECHO_BUCKET: request-history-staging
+    ECHO_STORE_REGION: region-east
+    ECHO_CACHE_URL: sentinel://cache.serving.svc.cluster.local:26379/1
+  receipt_indexer_v0:
+    TELEMETRY_ENDPOINT: http://staging-collector.telemetry.svc.cluster.local:4318
+    HISTORY_STORE_BUCKET: request-history-staging
+    HISTORY_STORE_ENVIRONMENT: staging
+    HISTORY_STORE_REGION: region-east
+    HISTORY_STORE_CACHE_HOST: cache.serving.svc.cluster.local
+    QUEUE_URL: https://queue.example.internal/staging/request-history
+    QUEUE_DLQ_URL: https://queue.example.internal/staging/request-history-dlq
+    QUEUE_REGION: region-east
+  event_monitor_v0:
+    TELEMETRY_ENDPOINT: http://staging-collector.telemetry.svc.cluster.local:4318
+    QUEUE_URL: https://queue.example.internal/staging/event-monitor
+    QUEUE_DLQ_URL: https://queue.example.internal/staging/event-monitor-dlq
+    QUEUE_REGION: region-east

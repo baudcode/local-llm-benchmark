@@ -1,0 +1,353 @@
+# Activation matrix -- the single source of truth for what runs where.
+#
+# One column per environment, keyed by the config/envs/<name>.yaml stem.
+#   <int>   fixed replica count for every deployment of the service
+#   0       parked: listed and built, but idle until a request arrives
+#   auto    use the service's own autoscaling config
+#   absent  not listed in that environment at all
+#
+# Absence is not the same as 0. The generator imports every listed service and
+# the cluster builds every listed application (installing its runtime_env)
+# before any replica exists, so listing a service is never free even when it is
+# parked at 0.
+#
+# 0 is not passed through as num_replicas -- the cluster rejects that value
+# and, because a config push is atomic, one parked deployment would freeze
+# every other application at its previous version. It is emitted as
+# `num_replicas: auto` with an autoscaling floor of 0 instead, so a parked
+# service costs nothing until it is called.
+#
+# `sand-perf` and staging use on-demand GPU replicas and a CPU floor of one.
+# Environment files carry the scaling timings, limits and GPU floor overrides.
+# Staging excludes the deliberately broken tripwire and the retired subtitle API.
+#
+# To be listable a service must (a) import with the generator's own
+# requirements only and (b) declare its sizing through the config builder.
+# 13 services satisfy neither yet and are recorded below with the reason.
+services:
+  # Team annotation tool on a durable database; experiments use separate state.
+  - name: studio.services.annotator.v0.deployment
+    envs: {sand: 1}
+
+  # Information and health endpoints only; the request API owns paid admission.
+  - name: studio.services.scorecard.v0.deployment
+    envs: {sand: 1}
+  # Stateful research worker behind this stateless facade; research and editor outputs.
+  - name: studio.services.mixdown.v0.deployment
+    envs: {sand: 1, sand-perf: 1, stag: auto}
+  # The alternative mixdown harness behind the same contract, for comparison.
+  # Sandbox only: staging mirrors the perf set and has no worker for it.
+  - name: studio.services.mixdown_alt.v0.deployment
+    envs: {sand: 1}
+  # Source separation into stems. The model library ships in this service's
+  # own extra requirements and is imported inside the replica, so the service
+  # stays importable by the generator and listable here.
+  #
+  # Checkpoints come from a public model store at replica start: about 850 MB,
+  # so the cache directory has to be writable and persistent or every cold
+  # start pays for the download again.
+  #
+  # sand is accelerator "cpu" env-wide and a forward pass is slow there but
+  # not hopeless -- about 8 s per request on a laptop, unmeasured on the
+  # sandbox workers. Perf runs it on GPU, scaling from zero. Warm latency
+  # measurements must exclude the cold start.
+  - name: studio.services.stem_split.v0.deployment
+    envs: {sand: auto, sand-perf: auto, stag: auto}
+  # Experimental show notes: fixed in sandbox and perf; autoscaled in staging.
+  # Credentials are injected from each environment's worker secret.
+  - name: studio.services.show_notes.v0.deployment
+    envs: {sand: 1, sand-perf: 1, stag: auto}
+  # Cached CPU clip checks, an experiment: primary sandbox only, one fixed replica.
+  - name: studio.services.clip_check.v0.deployment
+    envs: {sand: 1}
+  # Experimental microphone classifier and setup check. Sandbox only, CPU
+  # (sand is accelerator "cpu"), one fixed replica; weights from the registry.
+  - name: studio.services.mic_check.v0.deployment
+    envs: {sand: 1}
+  # CPU splice tool and diagnostics; the shared engine is installed via runtime_env.
+  # One fixed replica on sand-perf as well, because that is the cluster the
+  # public proxy fronts: an allow-listed prefix parked there would pass the
+  # proxy and then return 404 with nothing to say why. Not `auto` -- this is
+  # not one of the showcases sand-perf scales for.
+  - name: studio.services.splice.v0.deployment
+    envs: {sand: auto, sand-perf: 1, stag: auto}
+  - name: studio.services.long_form.v0.deployment
+    envs: {sand: auto, sand-perf: 1, stag: auto}
+  - name: studio.services.loudness.v0.deployment
+    envs: {sand: auto, sand-perf: 1, stag: auto}
+  # unlistable: imports a heavy framework at module level
+  - name: studio.services.loudness.v1.deployment
+    envs: {}
+  # Was a separate legacy loudness service -- the same model serves speech and
+  # music, so the separate service was dropped. Moving it renamed the app and
+  # its route, which prod still serves under the old name; that route is kept
+  # alive by the alias below, so the move is not breaking and consumers can
+  # migrate on their own schedule.
+  - name: studio.services.loudness.v2.deployment
+    envs: {sand: auto, prod: auto, sand-perf: auto, stag: auto}
+  # Package-backed speech loudness; opt-in on sandbox within the existing capacity budget.
+  - name: studio.services.loudness.v3.deployment
+    envs: {sand: 1}
+  # Exists to be broken: two marker files in its directory fail it on purpose,
+  # one at config-generation time and one in the replica, which is the only
+  # way to exercise the tolerant deploy path on a real cluster without taking
+  # a real service down. Sandbox only, and it must never be listed in stag or
+  # prod.
+  - name: studio.services.tripwire.v0.deployment
+    envs: {sand: auto, sand-perf: auto}
+  # unlistable: no sizing declared -- never moved to the config builder
+  - name: studio.services.ad_detect.v0.deployment
+    envs: {}
+  # The matching package ships via the service's own extra requirements, so
+  # activating it needs no cluster image rebuild. It imports the package
+  # inside the replica, so it stays importable by the generator.
+  - name: studio.services.voice_match.v0.deployment
+    envs: {sand: auto, sand-perf: auto, stag: auto}
+  # Off everywhere: replicas loop in their constructor on a transitive
+  # dependency pulled into the runtime_env. The pin is in this service's extra
+  # requirements; re-activate once a sandbox deploy proves it. A looping app
+  # blocks promotion for the whole cluster, which is why it is switched off
+  # rather than left to retry.
+  - name: studio.services.jingle_detect.v0.deployment
+    envs: {}
+  # Off sand, sand-perf and stag for now: disabled with the rest of the outline chain
+  # (episode_pipeline -> episode_outline -> segment_outline_json -> segment_outline).
+  # segment_outline is its only consumer.
+  - name: studio.services.jingle_align.v0.deployment
+    envs: {}
+  - name: studio.services.speech_music.v0.deployment
+    envs: {sand: auto, sand-perf: auto, stag: auto}
+  # Playground page: proxies to sibling services, runs no models; fixed 1
+  # replica -- a playground must never autoscale.
+  #
+  # Listed on sand-perf too, and not as a duplicate of the sand page: its
+  # backend defaults to the same-host proxy, so the copy running there drives
+  # the perf cluster's own GPU-sized replicas. It is the hand-driven way to
+  # put load on the thing that environment exists to measure.
+  - name: studio.services.playground.v0.deployment
+    envs: {sand: 1, sand-perf: 1, stag: 1}
+  # Portal: static landing page linking playgrounds, dashboards and API docs;
+  # runs no models, fixed 1 replica.
+  - name: studio.services.portal.v0.deployment
+    envs: {sand: 1, sand-perf: 1, stag: 1}
+  # Model metrics scoreboard: reads the private experiment tracker (needs its
+  # credentials at config-generation time); fixed 1 replica.
+  - name: studio.services.scoreboard.v0.deployment
+    envs: {sand: 1, sand-perf: 1, stag: 1}
+  # Corpus catalog and explorer. Runs no models. The scoreboard's corpus popup
+  # reads its /spec route, so listing it wherever scoreboard is listed is what
+  # keeps those citations openable rather than plain text.
+  #
+  # Staging also needs the read-only corpus mount; the scoreboard uses this
+  # catalog for its corpus citations.
+  - name: studio.services.corpus.v0.deployment
+    envs: {sand: 1, sand-perf: 1, stag: 1}
+  # The denoiser comes from its extra requirements (runtime_env pip) and the
+  # wheel lives on the private index; the cluster's pip resolves that index
+  # since keyring authentication landed, so this is listable on sand.
+  - name: studio.services.denoise.v0.deployment
+    envs: {sand: auto, sand-perf: auto, stag: auto}
+  # unlistable: no sizing declared -- never moved to the config builder
+  - name: studio.services.gear_tag.v0.deployment
+    envs: {}
+  # Not a model: the route prod knows, forwarding to loudness/v2. It has to be
+  # listed wherever loudness/v2 is, or the old route returns 404 there. Cheap
+  # to list -- one await per request at a twentieth of a core -- and it is
+  # what makes the rename non-breaking. Drop it once no caller asks for the
+  # old route.
+  - name: studio.services.loudness_legacy.v0.deployment
+    envs: {sand: auto, prod: auto, sand-perf: 1, stag: auto}
+  # unlistable: no sizing declared -- never moved to the config builder
+  - name: studio.services.speaker_count.v0.deployment
+    envs: {}
+  # Alignment by dense fingerprint matching plus a robust estimator, the same
+  # pair-in/offset-out contract voice_match/v0 serves. Both model packages ship
+  # via this service's own extra requirements and are imported inside the
+  # replica, so it stays importable by the generator.
+  #
+  # sand-perf and stag only, and not a placeholder: config/envs/sand.yaml sets
+  # accelerator "cpu" env-wide, and one pair is 16 forward passes -- on CPU
+  # that is minutes per pair, so a `sand` entry would only ever time out.
+  - name: studio.services.fingerprint.v0.deployment
+    envs: {sand-perf: auto, stag: auto}
+  # Off sand, sand-perf and stag for now: disabled with the rest of the outline chain
+  # (episode_pipeline -> episode_outline -> segment_outline_json -> segment_outline).
+  - name: studio.services.episode_outline.v0.deployment
+    envs: {}
+  # unlistable: no sizing declared -- never moved to the config builder
+  - name: studio.services.episode_outline.v1.deployment
+    envs: {}
+  # Submission leaderboard: one grading worker; read endpoints remain concurrent.
+  # Sandbox reference reads need separate storage credentials.
+  - name: studio.services.leaderboard.v0.deployment
+    envs: {sand: auto}
+  # unlistable: no sizing declared -- never moved to the config builder
+  - name: studio.services.pitch_ref.v0.deployment
+    envs: {}
+  - name: studio.services.transcribe.v0.deployment
+    envs: {sand: auto, sand-perf: auto, stag: auto}
+  # v1 swaps the acoustic model runtime and reuses v0's assembler class unchanged.
+  - name: studio.services.transcribe.v1.deployment
+    envs: {sand: auto, sand-perf: auto, stag: auto}
+  # Speaker turn detector plus the shared turn contract. Standalone
+  # (segment_outline unchanged).
+  - name: studio.services.diarize.v0.deployment
+    envs: {sand: auto, sand-perf: auto, stag: auto}
+  # unlistable: no sizing declared -- never moved to the config builder
+  - name: studio.services.restore.v0.deployment
+    envs: {}
+  # Two-clip crossfade (per-clip outputs plus offsets -> one timeline).
+  # CPU-only; standalone.
+  #
+  # Un-parked from 0: what was missing before it could be validated is a
+  # latency figure, and a parked replica cannot produce one. Live on sand so
+  # the playground's crossfade tab has a service to call, and pinned at 1 on
+  # sand-perf, where that measurement is taken and one replica keeps it
+  # attributable.
+  - name: studio.services.crossfade.v0.deployment
+    envs: {sand: auto, sand-perf: 1, stag: auto}
+  - name: studio.services.silence_detect.v0.deployment
+    envs: {sand: auto, sand-perf: auto, stag: auto}
+  # Off sand, sand-perf and stag for now: disabled with the rest of the outline chain
+  # (episode_pipeline -> episode_outline -> segment_outline_json -> segment_outline).
+  - name: studio.services.episode_pipeline.v0.deployment
+    envs: {}
+  # Off sand, sand-perf and stag for now: disabled with the rest of the outline chain
+  # (episode_pipeline -> episode_outline -> segment_outline_json -> segment_outline).
+  - name: studio.services.segment_outline.v0.deployment
+    envs: {}
+  # unlistable: no sizing declared -- never moved to the config builder
+  - name: studio.services.segment_outline.v1.deployment
+    envs: {}
+  # Off sand, sand-perf and stag for now: disabled with the rest of the outline chain
+  # (episode_pipeline -> episode_outline -> segment_outline_json -> segment_outline).
+  - name: studio.services.segment_outline_json.v0.deployment
+    envs: {}
+  # The chapter model ships from the private index via extra requirements and
+  # its weights resolve through the model registry. It has never served real
+  # traffic, and CPU latency is still unmeasured on cluster hardware (its
+  # sizing assumes 15 s per request).
+  #
+  # Parked in staging: the release that qualifies it has not been cut, and a
+  # parked application still proves that the build and the runtime_env resolve.
+  - name: studio.services.chapterize.v0.deployment
+    envs: {sand: auto, sand-perf: auto, stag: 0}
+  # Serves the mastering desk client, whose browser build already points at
+  # sand-perf. sand-perf is therefore the load-bearing column here, not just a
+  # measurement one. Staging holds three of each stage for the listening test;
+  # the mastering stage alone is released back to autoscaling in stag.yaml.
+  - name: studio.services.mastering_desk.v0.deployment
+    envs: {sand: auto, sand-perf: 1, stag: 3}
+  # Both dependencies (loudness/v2, resample) are in prod, so prod is only a
+  # matter of validating this endpoint there -- add `prod: auto` when that is
+  # done.
+  - name: studio.services.ingest.v0.deployment
+    envs: {sand: auto, sand-perf: auto, stag: auto}
+  # unlistable: no sizing declared -- never moved to the config builder
+  - name: studio.services.gear_tag_legacy.v0.deployment
+    envs: {}
+  # Two replicas in staging for the duration of the rendering comparison.
+  - name: studio.services.waveform.v0.deployment
+    envs: {sand: auto, sand-perf: 1, stag: 2}
+  # CPU montage assembly calls fingerprint_v0 for crop scoring. Keep both
+  # applications active in the same environment; only the fingerprint service
+  # owns model packages and weight caches. The optional speech gate calls
+  # speech_music_v0, which is already up on sand-perf.
+  - name: studio.services.montage.v0.deployment
+    envs: {sand-perf: auto, stag: auto}
+  # unlistable: no sizing declared -- never moved to the config builder
+  - name: studio.services.genre_tag.v0.deployment
+    envs: {}
+  - name: studio.services.resample.v0.deployment
+    envs: {sand: auto, prod: auto, sand-perf: auto, stag: auto}
+  # unlistable: no sizing declared -- never moved to the config builder
+  - name: studio.services.resample.v1.deployment
+    envs: {}
+  # unlistable: no sizing declared -- never moved to the config builder
+  - name: studio.services.resample.v2.deployment
+    envs: {}
+  # Retired from staging; sandbox and perf retain their existing deployments.
+  - name: studio.services.subtitle.v0.deployment
+    envs: {sand: auto, sand-perf: 1}
+  # unlistable: needs a library that is only in its own extra requirements
+  - name: studio.services.video_probe.v0.deployment
+    envs: {}
+  # Off everywhere: replicas loop in their constructor on a transitive
+  # dependency pulled into the runtime_env. The pin is in this service's extra
+  # requirements; re-activate once a sandbox deploy proves it.
+  - name: studio.services.sting_detect.v0.deployment
+    envs: {}
+
+  # Terminal mixdown over the queue, not job submission and polling; a
+  # heartbeat retains the queue lease. The bridge owns the worker endpoint
+  # version. Two fixed replicas in staging; stag.yaml hands both of its
+  # deployments back to autoscaling.
+  - name: studio.services.queue_bridge.v0.deployment
+    instance_name: mixdown-bridge
+    envs: {stag: 2}
+    runtime_env:
+      env_vars:
+        BRIDGE_SERVICE_TYPE: mixdown
+        CONSUMER_NAME: mixdown-bridge
+        QUEUE_NATIVE_REDRIVE: "true"
+        QUEUE_VISIBILITY_TIMEOUT: "300"
+        QUEUE_MAX_RETRIES: "3"
+        QUEUE_MAX_INFLIGHT: "1"
+        BRIDGE_PAYLOAD_PATH: /payload
+        BRIDGE_RESPONSE_STATUS_PATH: /status
+        BRIDGE_TIMEOUT_S: "1860"
+        BRIDGE_MAX_ATTEMPTS: "1"
+        BRIDGE_MAX_RESPONSE_BYTES: "16777216"
+
+  # Two deliveries at once; the persistent evaluator owns execution and reconciliation.
+  - name: studio.services.queue_bridge.v0.deployment
+    instance_name: scorecard-bridge
+    envs: {sand: auto}
+    runtime_env:
+      env_vars:
+        BRIDGE_SERVICE_TYPE: scorecard
+        CONSUMER_NAME: scorecard-bridge
+        QUEUE_NATIVE_REDRIVE: "true"
+        QUEUE_VISIBILITY_TIMEOUT: "300"
+        QUEUE_MAX_RETRIES: "3"
+        QUEUE_MAX_INFLIGHT: "2"
+        QUEUE_CANCEL_ON_VISIBILITY_LOSS: "true"
+        BRIDGE_DURABLE_ENDPOINT: "true"
+        BRIDGE_RESPONSE_STATUS_PATH: /status
+        BRIDGE_TIMEOUT_S: "3600"
+        BRIDGE_MAX_ATTEMPTS: "1"
+        BRIDGE_MAX_RESPONSE_BYTES: "200000"
+
+  # Synthetic end-to-end fixture: authenticated request server -> queue -> harness -> topic.
+  # Parked in sandbox while the fixture's queue is being re-created.
+  - name: studio.services.echo_consumer.v0.deployment
+    envs: {sand: 0, stag: auto}
+    runtime_env:
+      env_vars:
+        CONSUMER_NAME: echo-request-server
+        QUEUE_NATIVE_REDRIVE: "true"
+        QUEUE_VISIBILITY_TIMEOUT: "300"
+        QUEUE_MAX_RETRIES: "3"
+        QUEUE_MAX_INFLIGHT: "1"
+
+  # Business receipt index, independent of the service-filtered client result inboxes.
+  - name: studio.services.receipt_indexer.v0.deployment
+    envs: {sand: auto, stag: auto, prod: auto}
+    runtime_env:
+      env_vars:
+        CONSUMER_NAME: receipt-indexer
+        QUEUE_NATIVE_REDRIVE: "true"
+        QUEUE_VISIBILITY_TIMEOUT: "300"
+        QUEUE_MAX_RETRIES: "3"
+        QUEUE_MAX_INFLIGHT: "1"
+
+  # Independent subscriber to every output; collector failures retry only monitoring.
+  - name: studio.services.event_monitor.v0.deployment
+    envs: {sand: auto, stag: auto, prod: auto}
+    runtime_env:
+      env_vars:
+        CONSUMER_NAME: event-monitor
+        QUEUE_NATIVE_REDRIVE: "true"
+        QUEUE_VISIBILITY_TIMEOUT: "300"
+        QUEUE_MAX_RETRIES: "3"
+        QUEUE_MAX_INFLIGHT: "10"

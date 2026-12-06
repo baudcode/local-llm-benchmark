@@ -1,0 +1,6 @@
+[project]
+name = "yaml-broken-key-grader"
+version = "0.1.0"
+description = "Pinned grader environment for the yaml-broken-key task (standard library only)"
+requires-python = "==3.12.*"
+dependencies = []

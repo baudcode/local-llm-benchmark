@@ -1,0 +1,6 @@
+topic = "onnx-export"
+title = "Export a small Vision Transformer to ONNX with a dynamic batch axis"
+human_minutes = 20
+grade_timeout_s = 900
+outputs = ["export.py"]
+context_files = ["model.py"]

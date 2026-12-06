@@ -1,0 +1,26 @@
+{
+  "case_01": {
+    "first_bad_step": 105,
+    "cause": "div_by_zero_std"
+  },
+  "case_02": {
+    "first_bad_step": 262,
+    "cause": "lr_schedule_spike"
+  },
+  "case_03": {
+    "first_bad_step": 122,
+    "cause": "float16_overflow"
+  },
+  "case_04": {
+    "first_bad_step": 3,
+    "cause": "lr_too_high"
+  },
+  "case_05": {
+    "first_bad_step": 143,
+    "cause": "log_of_zero"
+  },
+  "case_06": {
+    "first_bad_step": 161,
+    "cause": "exploding_gradients_rnn"
+  }
+}

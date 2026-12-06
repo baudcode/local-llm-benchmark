@@ -1,0 +1,9 @@
+[project]
+name = "duckdb-coco-query-grader"
+version = "0.1.0"
+description = "Pinned grader environment for the duckdb-coco-query task"
+requires-python = "==3.12.*"
+dependencies = [
+    "duckdb==1.1.3",
+    "pyarrow==18.1.0",
+]

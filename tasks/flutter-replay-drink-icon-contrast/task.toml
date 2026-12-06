@@ -1,0 +1,7 @@
+topic = "flutter-replay"
+title = "Water app: drink icons that contrast with the drink color"
+human_minutes = 25
+grade_timeout_s = 900
+source_session = "W1A"
+outputs = ["app_out.zip"]
+context_files = ["app.zip:lib/features/drinks/add_entry_sheet.dart", "app.zip:lib/features/drinks/drinks_screen.dart", "app.zip:lib/features/today/today_screen.dart", "app.zip:lib/ui/components/hydration_components.dart", "app.zip:lib/ui/theme/otterly_theme.dart"]

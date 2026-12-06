@@ -1,0 +1,6 @@
+topic = "training-debug"
+title = "Find the first bad step and the cause of six failed training runs"
+human_minutes = 45
+grade_timeout_s = 60
+outputs = ["answers.json"]
+context_files = ["case_02/train.py", "case_02/train.log"]

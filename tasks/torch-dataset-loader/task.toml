@@ -1,0 +1,6 @@
+topic = "data-loading"
+title = "Write a PyTorch detection Dataset and collate function for a parquet index with images"
+human_minutes = 50
+grade_timeout_s = 900
+outputs = ["detection_dataset.py"]
+context_files = []

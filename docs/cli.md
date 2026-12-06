@@ -1,0 +1,438 @@
+# `llm-bench` command line
+
+`llm-bench` checks and grades benchmark tasks, and it lets an agent do them with a model. For the task format and the run rules, see the [README](../README.md).
+
+## Install
+
+The package uses the standard library only (Python 3.11 or later). You can run it in two ways:
+
+```sh
+python3 -m llm_bench <command>      # from the folder local-llm-benchmarks, no install
+llm-bench <command>                 # from any folder, after the install
+```
+
+To install the short command:
+
+```sh
+uv tool install --editable .
+```
+
+The install must be editable, because the package reads `tasks/` and `models.toml` from the folder above it.
+
+## Commands
+
+| Command | Function | Uses the model |
+|---|---|---|
+| [`list`](#list) | Show each task | no |
+| [`models`](#models) | Show each model and agent of `models.toml` | no |
+| [`check`](#check) | Prove that a task is correct | no |
+| [`prepare`](#prepare) | Copy the start files of a task to a work folder | no |
+| [`grade`](#grade) | Grade a finished work folder | no |
+| [`context`](#context) | Measure the context need of each task | tokenizer; one short request for `codex` |
+| [`run`](#run) | Let an agent do tasks with a model | yes |
+| [`report`](#report) | Write the result table of a model | no |
+| [`clean`](#clean) | Delete the work folders of earlier runs | no |
+
+Each command has `-h` / `--help`.
+
+A `<task>` argument is a folder name in `tasks/`. The commands `check` and `run` also accept `all` and a comma-separated list, for example `nan-fix,yaml-replicas-small`.
+
+### `list`
+
+```sh
+llm-bench list
+```
+
+Prints one line for each task: id, topic, `human_minutes` and title.
+
+```
+duckdb-coco-query                  sql              20 min  DuckDB query: images that hold every class of a set, ...
+flutter-bootstrap                  flutter-setup    10 min  Create a Flutter app from an empty folder and make it build and run its tests
+```
+
+### `models`
+
+```sh
+llm-bench models
+```
+
+Prints the models and the agents that `models.toml` defines. Use it to see the names that `--model` and `--agent` accept.
+
+```
+model tsundere-12b                 agent builtin    context from the server  http://127.0.0.1:8082/v1
+agent builtin                      kind  builtin
+agent codex                        kind  codex      /Users/.../bin/codex
+```
+
+### `check`
+
+```sh
+llm-bench check <task | list | all>
+```
+
+Proves each task in a temporary folder:
+
+1. It grades the start state. This must fail.
+2. It applies `solution/apply.sh` and grades again. This must pass.
+
+Output is one line for each task. For a broken task, the grader results follow as JSON.
+
+```
+yaml-replicas: null=fail oracle=pass -> OK
+```
+
+Exit code: 0 when all tasks are `OK`, 1 when one or more are `BROKEN`.
+
+A model run counts only for a task that prints `OK`. The first check of a task with a `uv` project in `tests/` also builds the grader environment, which `run` needs.
+
+### `prepare`
+
+```sh
+llm-bench prepare <task> <workdir>
+```
+
+Copies `workspace/` to `<workdir>` and writes the instruction to `<workdir>/INSTRUCTION.md`. The command makes the folder if it does not exist. It stops with an error if the folder is not empty.
+
+Use `prepare` and `grade` to test an agent that the harness does not start, or to do a task by hand.
+
+### `grade`
+
+```sh
+llm-bench grade <task> <workdir>
+```
+
+Runs the hidden grader of the task on a work folder and prints the result as JSON:
+
+```json
+{
+ "task": "zz-trial-b-overfit",
+ "passed": false,
+ "exit_code": 1,
+ "checks": {"valid_json": false, "run_1.overfit": false},
+ "log_tail": "cannot read answer.json: ..."
+}
+```
+
+`passed` is true when the grader exit code is 0 and all checks are true. `exit_code` 124 means that the grader reached `grade_timeout_s`. The harness then stops the grader and all the processes that it started.
+
+The grader gets a minimal environment, not the environment of your shell. See the task rules in the [README](../README.md#task-format).
+
+Exit code: 0 for a pass, 1 for a fail.
+
+### `context`
+
+```sh
+llm-bench context --model <name> [--agent <name>]
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `--model` | necessary | Model name in `models.toml` |
+| `--agent` | the `agent` key of the model, then `builtin` | Agent name |
+
+Measures the context that each task needs with this model and this agent:
+
+```
+Needed = agent overhead + instruction + context files + 4,000 work reserve + 8,192 for one reply + 2,500 margin
+```
+
+- The tokenizer of the endpoint counts the tokens (llama.cpp route `/tokenize`). If the endpoint has no tokenizer, the command estimates 3 characters for each token and says so.
+- The agent overhead is the input that the agent sends before the task. For `builtin`, the tokenizer counts it. For `codex`, the command measures it with one short Codex request.
+
+The command writes the Markdown table `runs/<model>/CONTEXT.md` (`CONTEXT-<agent>.md` for an agent that is not `builtin`).
+
+In a terminal, it prints a table with colors:
+
+- The bar shows the share of the context: green below 80%, yellow from 80% to 100%, red above 100%.
+- A line marks the context limit, between the tasks that fit and the tasks that do not.
+- A narrow terminal gets fewer columns (Workspace text goes first, then Instruction, then Context files).
+
+A pipe or a file gets the Markdown text. See [Environment variables](#environment-variables) to change this.
+
+### `run`
+
+```sh
+llm-bench run <task | list | all> --model <name> [--agent <name>] [--runs N] [--max-steps N] [--max-minutes N] [-q]
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `--model` | necessary | Model name in `models.toml` |
+| `--agent` | the `agent` key of the model, then `builtin` | Agent name |
+| `--runs` | 1 | Number of runs of each task |
+| `--max-steps` | 80 | Maximum number of model replies in one run. `codex` has no reply limit and ignores it |
+| `--max-minutes` | 20 | Time limit of the agent in one run, without grading |
+| `-q`, `--quiet` | off | Show only the header, problems, the result of each run and the summary |
+
+Sequence:
+
+1. **Context size.** From `context_tokens` in `models.toml`, or from the server. With no value from the two sources, the command stops.
+2. **Preflight.** The agent must get a tool call from the endpoint, the sandbox must permit writes to a work folder, and the Python environment of each task must exist. With a problem, no run starts.
+3. **For each task:** if it needs more context than the model has, it is recorded as SKIPPED. If not, the agent does it in a new work folder, and the grader grades the result.
+4. **Stop rule.** The command stops after two INVALID runs in a row.
+
+Output. Each line appears immediately, so you can see where the run is:
+
+```
+llm-bench run · model tsundere-12b · agent builtin v6 · context 32,768 tokens
+2 runs · limits for each run: 20 min and 80 replies
+
+▸ Preflight
+  endpoint       http://127.0.0.1:8082/v1
+  agent check    one request with the agent builtin; the model must answer with a tool call
+  ✔ agent and endpoint (1.9 s)
+  ✔ agent overhead: 598 tokens
+  sandbox check  write test and task Python for 2 tasks in ~/.cache/local-llm-bench/preflight
+  ✔ sandbox and task Python: 2 tasks
+
+▸ [1/2] nan-fix · training-debug
+  context        needs 19,156 of 32,768 tokens (58%)
+  work folder    ~/.cache/local-llm-bench/tsundere-12b/nan-fix/20261205-150102/work
+  transcript     runs/tsundere-12b/nan-fix-20261205-150102.jsonl
+  python         tasks/nan-fix/tests/.venv
+  answer files   none; the task changes files that exist
+  00:00  · agent builtin started
+  00:03  $ cat INSTRUCTION.md  reply 1 · prompt 650 tokens
+         ↳ exit 0 · 0.1 s
+  00:09  $ python clf_cosine.py  reply 2 · prompt 1,720 tokens
+         ↳ exit 1 · ValueError: loss is nan · 4.2 s
+  00:15  edit clf_cosine.py  reply 3 · prompt 2,310 tokens
+         ↳ edited clf_cosine.py · 0.0 s
+  ...
+  07:40  · agent stopped: finish · 31 replies · 402,118 prompt tokens · 9,455 completion tokens · 460 s
+  07:40  · grading with tests/grade.sh, limit 600 s
+  07:52  · checks that did not pass: mlp_momentum
+  ✘ nan-fix: fail  checks 2/3  steps 31  460 s  stop=finish
+
+▸ [2/2] yaml-replicas · config
+  context        needs 35,602 of 32,768 tokens (109%)
+  – yaml-replicas: SKIPPED (needs 35,602 tokens, the model has 32,768)
+
+passed 0 of 1 valid runs, 0 not valid, results in runs/tsundere-12b/RESULTS.md
+```
+
+The paths in the real output are absolute. The parts of the output:
+
+| Part | Content |
+|---|---|
+| Header | Model, agent and its version, context size, number of runs, limits |
+| Preflight | The endpoint, the agent check with its time, the agent overhead, the sandbox check. A problem shows as a red `✘` line |
+| Task header | Position in the batch, task id and topic |
+| Setup lines | Context need, work folder, transcript, Python environment of the task, answer files |
+| Action lines | Time since the task started (`mm:ss`), then the action: `$ <command>`, `write <file>`, `edit <file>`, `finish`. A long command is cut to the terminal width |
+| Result lines `↳` | Exit code or tool result, and the time that the action took. A failed action is red and shows the last output line |
+| Note lines `·` | Agent start and stop, messages of the agent, warnings (yellow), grading |
+| Result | `✔` PASS, `✘` fail, `!` INVALID, `–` SKIPPED, with the same text as before |
+
+Differences between the agents:
+
+- `builtin` shows the reply number and the prompt size of each reply.
+- `codex` shows each command when Codex starts it, the messages of Codex, the path of its home folder, and the token counts at the end of each turn. Codex does not report the tokens of each reply while it runs.
+
+With `--quiet`, the output is the header, problems, one result line for each run and the summary.
+
+The colors follow the same rules as the `context` table: see [Environment variables](#environment-variables).
+
+Results of one run:
+
+| Result | Meaning |
+|---|---|
+| `PASS` | The grader exit code is 0 and all checks are true |
+| `fail` | The run is valid, but the grader did not pass |
+| `INVALID (<reason>)` | The run does not measure the model. It is not in the totals |
+| `SKIPPED (<reason>)` | The task does not fit the context of the model. No run was made |
+
+A run is INVALID when the endpoint returned errors, the agent program stopped with an error, the model gave no reply, the prompt reached 95% of the context, or the grader reached its time limit.
+
+Values of `stop=`:
+
+| Value | Meaning | Agent |
+|---|---|---|
+| `finish` | The agent said that the task is complete | all |
+| `time_limit` | `--max-minutes` was reached | all |
+| `max_steps` | `--max-steps` was reached | `builtin` |
+| `no_tool_calls` | Three replies in a row had no tool call | `builtin` |
+| `api_error` | The endpoint returned errors, or gave no reply | all |
+| `agent_error` | The agent program stopped with an error | `codex` |
+
+Exit code: 0 when the batch is complete (also when tasks fail), 2 when the preflight failed or the stop rule stopped the batch.
+
+Do not start two `run` commands for the same local server at the same time. The server divides its speed between them, and the time limit then changes the results.
+
+### `report`
+
+```sh
+llm-bench report --model <name>
+```
+
+Reads `runs/<model>/results.jsonl`, writes `runs/<model>/RESULTS.md` again and prints its path. `run` does this after each task, so you need `report` only after you changed the records or the code.
+
+The table has one row for each run, with the agent and its version. Runs in progress, SKIPPED tasks and tasks with no run have a row too. The totals and the topic table have separate rows for each agent.
+
+### `clean`
+
+```sh
+llm-bench clean [--model <name>] [--yes]
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `--model` | all | Clean only `~/.cache/local-llm-bench/<name>`. The name is a folder name, so it can be a model that is not in `models.toml` now |
+| `--yes` | off | Delete. Without it, the command only shows each entry, its size and the total |
+
+Work folders stay after a run, and they can use many GB. `clean` deletes the entries in `~/.cache/local-llm-bench` (the work folders, the Codex homes and the preflight folder). It keeps the transcripts and the results in `runs/`, and the grader environments in `tasks/*/tests/.venv`. After `clean`, the `workdir` of an old run record points to a folder that does not exist.
+
+Do not use `clean` while `run` works: it deletes the work folder of the current run.
+
+```
+   12.8 GB  /Users/<you>/.cache/local-llm-bench/tsundere-12b
+   12.9 GB  total. Nothing was deleted. Add --yes to delete.
+```
+
+## Definition file `models.toml`
+
+`--model` and `--agent` are names from `models.toml` in the benchmark folder.
+
+```toml
+[models.tsundere-12b]
+base_url = "http://127.0.0.1:8082/v1"
+
+[models.hosted-example]
+base_url = "https://gateway.example/v1"
+model_id = "vendor/model-name"
+api_key_env = "OPENAI_API_KEY"
+context_tokens = 200000
+agent = "codex"
+
+[agents.codex]
+kind = "codex"
+command = "~/path/to/codex"
+```
+
+Keys of `[models.<name>]`:
+
+| Key | Necessary | Default | Description |
+|---|---|---|---|
+| `base_url` | yes, or `codex_login` | | OpenAI-compatible endpoint, with `/v1` |
+| `codex_login` | no | none | Codex home with a ChatGPT login, for example `~/.codex`. It takes the place of `base_url`. See [Models of a Codex subscription](#models-of-a-codex-subscription) |
+| `model_id` | no | the table name | Model name that the endpoint gets |
+| `api_key_env` | no | none | Environment variable that holds the API key. It is sent as a Bearer token |
+| `context_tokens` | no | ask the server | Context size in tokens. Necessary when the server is not llama.cpp |
+| `agent` | no | `builtin` | Agent that `run` and `context` use without `--agent` |
+| `reasoning_effort` | no | the default of the model | Reasoning level, for example `low` or `high`. `codex` gets it as `model_reasoning_effort`; `builtin` sends it as `reasoning_effort` in each request. The permitted values are those of the model |
+
+Keys of `[agents.<name>]`:
+
+| Key | Necessary | Default | Description |
+|---|---|---|---|
+| `kind` | no | the table name | `builtin` or `codex` |
+| `command` | no | `codex` on `PATH` | Path of the Codex program; `~` is permitted. Only for the kind `codex` |
+
+The agents `builtin` and `codex` exist without a table. Set `command` to the Codex program itself: a wrapper on `PATH` can add tools and thus change the agent.
+
+The table name of a model is also its folder name in `runs/`. To compare two reasoning levels of one model, make one table for each level, for example `[models.sol-low]` and `[models.sol-high]` with the same `model_id`. Each result record stores the `reasoning_effort` of its run. A key that the format does not have is an error, so a typing mistake cannot go through silently.
+
+## Models of a Codex subscription
+
+A model with `codex_login` uses the ChatGPT login of a local Codex, without an API key:
+
+```toml
+[models.astra-6-2]
+codex_login = "~/.codex"          # Codex home that has the login
+model_id = "gpt-6.2-astra"        # model name of Codex
+context_tokens = 272000           # necessary
+agent = "codex"                   # necessary: only Codex can use this login
+reasoning_effort = "low"          # optional
+```
+
+```sh
+llm-bench run nan-fix --model astra-6-2
+```
+
+How it works:
+
+- The harness starts a local proxy on `127.0.0.1` for the time of the command. Codex in the sandbox sends its requests to the proxy with no credentials. The proxy adds the login and sends the request to the ChatGPT backend of Codex.
+- The login stays out of the sandbox. The agent cannot read `~/.codex`, and the Codex home of the run has no login.
+- The proxy reads `auth.json` for each request and never writes it. It does not renew the login. If the login is expired, the command stops and tells you to start `codex` one time.
+- The proxy accepts only `POST /v1/responses` below a random path that changes with each command.
+
+Rules and limits:
+
+- Do not use a dot in the table name (`[models.astra-6.2]` is a nested table in TOML). Use `astra-6-2`.
+- `reasoning_effort` accepts the levels of the model. For `gpt-6.2-sol` and `gpt-6.2-astra` these are `low`, `medium`, `high`, `xhigh`, `max` and `ultra`. No level turns reasoning off.
+- The endpoint has no tokenizer, so the context table uses the estimate of 3 characters for each token. The agent overhead is exact; Codex reports it.
+- The runs use the limits of the ChatGPT plan.
+- A second login, for example in `~/.codex-personal`, works with a second model table.
+
+## Agents
+
+| Agent | Program | Request format | Limits |
+|---|---|---|---|
+| `builtin` | `llm_bench/agents/builtin.py`: tools `bash`, `write_file`, `edit_file`, `finish` | Chat Completions (`/chat/completions`) | replies and time |
+| `codex` | Codex CLI, `codex exec` | Responses (`/responses`) | time |
+
+Each agent works in the macOS sandbox of the harness. Keep the checkout under `~/code` so the current profile hides `tasks/` from the agent. The sandbox restricts access to common credential locations and permits writes to the run directory and tool caches. `run` requires macOS.
+
+## Files
+
+| Path | Written by | Content |
+|---|---|---|
+| `runs/<model>/results.jsonl` | `run` | One JSON record for each run or skip |
+| `runs/<model>/<task>-<stamp>.jsonl` | `run` | Transcript of one run. For `codex`, the session file of Codex |
+| `runs/<model>/RESULTS.md` | `run`, `report` | Result table |
+| `runs/<model>/CONTEXT.md`, `CONTEXT-<agent>.md` | `context` | Context need of each task |
+| `~/.cache/local-llm-bench/<model>/<task>/<stamp>/work` | `run` | Work folder of one run. It stays after the run; `clean` deletes it |
+| `/private/tmp/lb-*` | `run` | `TMPDIR` of the agent commands in one run. It is deleted when the agent stops |
+| `~/.cache/local-llm-bench/preflight/work` | `run` | Work folder of the preflight checks |
+| `~/.cache/local-llm-bench/<model>/<task>/<stamp>/codex-home-*` | `run` with `codex` | Codex home of one run, with `stderr.log` |
+
+`runs/` is not in git.
+
+Fields of a run record: `task`, `topic`, `model`, `stamp`, `passed`, `invalid` (reason, or an empty string), `checks`, `agent_name`, `agent_version`, `agent` (the counters: `steps`, `tool_calls`, `prompt_tokens`, `completion_tokens`, `max_prompt_tokens`, `stop_reason`, `seconds`, `finish_rejections`, `cut_outputs`, `budget_warning`, `api_errors`), `workdir`, `transcript`, `log_tail`. A record without `agent_name` is from the built-in agent.
+
+## Environment variables
+
+| Variable | Effect |
+|---|---|
+| The variable that `api_key_env` names | API key of the model. If it is not set, the command stops with an error |
+| `NO_COLOR` | Any value removes the colors from the `context` table and the `run` output |
+| `FORCE_COLOR` | Any value gives the `context` table to a pipe or a file, and colors to the `run` output there |
+| `COLUMNS` | Terminal width for the `context` table and the `run` output |
+
+`NO_COLOR` has priority over `FORCE_COLOR`. With the two variables set, a pipe gets the table without colors.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The command is complete |
+| 1 | `check`: a task is broken. `grade`: the answer did not pass. Any command: a definition error (`error: ...`), a work folder that is not empty, or an unknown task id (Python `FileNotFoundError`) |
+| 2 | `run`: the preflight failed, or two runs in a row were INVALID. Any command: wrong arguments |
+
+## Examples
+
+Add a model and run all tasks:
+
+```sh
+# 1. Add [models.my-model] to models.toml, then:
+llm-bench models
+llm-bench check all                      # builds the grader environments
+llm-bench context --model my-model       # which tasks fit the context
+llm-bench run all --model my-model --runs 3
+```
+
+Compare two agents on the same model:
+
+```sh
+llm-bench run all --model tsundere-12b
+llm-bench run all --model tsundere-12b --agent codex
+llm-bench report --model tsundere-12b    # one total for each agent
+```
+
+Do one task by hand:
+
+```sh
+llm-bench prepare nan-fix /tmp/nan-fix
+# ... work in /tmp/nan-fix ...
+llm-bench grade nan-fix /tmp/nan-fix
+```

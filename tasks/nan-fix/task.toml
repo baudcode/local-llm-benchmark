@@ -1,0 +1,6 @@
+topic = "training-debug"
+title = "Repair three training scripts that give NaN or diverge"
+human_minutes = 35
+grade_timeout_s = 600
+outputs = []
+context_files = ["clf_cosine.py", "mlp_momentum.py", "reg_sensor.py"]

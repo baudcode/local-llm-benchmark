@@ -1,0 +1,7 @@
+topic = "flutter-replay"
+title = "Diary app: shorter filter label, icon-only add button"
+human_minutes = 15
+grade_timeout_s = 900
+source_session = "D5"
+outputs = ["app_out.zip"]
+context_files = ["app.zip:lib/app/home_shell.dart", "app.zip:lib/features/diaries/diary_filter_action.dart", "app.zip:lib/features/timeline/timeline_screen.dart"]

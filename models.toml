@@ -1,0 +1,36 @@
+# Models and agents of the benchmark. `llm-bench run <task> --model <name> [--agent <name>]` reads this file.
+#
+# Keys of a model:
+#   base_url        OpenAI-compatible endpoint (necessary)
+#   model_id        model name that the endpoint gets; default: the table name
+#   api_key_env     environment variable with the API key; sent as a Bearer token
+#   context_tokens  context size; default: ask a llama.cpp server
+#   agent           default agent of the model; default: "builtin"
+#   reasoning_effort  reasoning level that the model gets, for example "low" or "high"; default: the default of the model
+#   codex_login     Codex home with a ChatGPT login, in place of base_url; only for the agent `codex`
+
+[models.tsundere-12b]
+base_url = "http://127.0.0.1:8082/v1"
+
+# Models of the Codex subscription. A local proxy adds the ChatGPT login of the Codex home to each request, so the
+# login stays out of the sandbox. These runs use the limits of the ChatGPT plan.
+# reasoning_effort: low, medium, high, xhigh, max or ultra. These models have no level that turns reasoning off.
+[models.sol-6-2]
+codex_login = "~/.codex"
+model_id = "gpt-6.2-sol"
+context_tokens = 500000
+agent = "codex"
+# reasoning_effort = "medium"
+
+[models.astra-6-2]
+codex_login = "~/.codex"
+model_id = "gpt-6.2-astra"
+context_tokens = 272000
+agent = "codex"
+# reasoning_effort = "low"
+
+# The agents `builtin` and `codex` exist without a table. Set `command` to pin the Codex program:
+# a shell wrapper on PATH can add tools and thus change the agent.
+[agents.codex]
+kind = "codex"
+# command = "~/path/to/codex"

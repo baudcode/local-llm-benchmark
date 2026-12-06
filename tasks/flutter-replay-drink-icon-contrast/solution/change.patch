@@ -1,0 +1,122 @@
+diff --git a/before/lib/features/drinks/add_entry_sheet.dart b/after/lib/features/drinks/add_entry_sheet.dart
+index 6f35989..e97736a 100644
+--- a/before/lib/features/drinks/add_entry_sheet.dart
++++ b/after/lib/features/drinks/add_entry_sheet.dart
+@@ -4,6 +4,7 @@ import '../../app/formatters.dart';
+ import '../../domain/domain.dart';
+ import '../../ui/components/drink_icon.dart';
+ import '../../l10n/generated/app_localizations.dart';
++import '../../ui/theme/otterly_theme.dart';
+ 
+ final class EntryDraft {
+   const EntryDraft({
+@@ -152,7 +153,9 @@ class _AddEntrySheetState extends State<_AddEntrySheet> {
+                             child: DrinkIcon(
+                               drink.iconKey,
+                               size: 16,
+-                              color: scheme.onPrimary,
++                              color: drinkForegroundColor(
++                                Color(drink.colorArgb),
++                              ),
+                             ),
+                           ),
+                           const SizedBox(height: 3),
+diff --git a/before/lib/features/drinks/drinks_screen.dart b/after/lib/features/drinks/drinks_screen.dart
+index 3d3be73..ba344ea 100644
+--- a/before/lib/features/drinks/drinks_screen.dart
++++ b/after/lib/features/drinks/drinks_screen.dart
+@@ -6,6 +6,7 @@ import '../../app/formatters.dart';
+ import '../../domain/domain.dart';
+ import '../../ui/components/drink_icon.dart';
+ import '../../l10n/generated/app_localizations.dart';
++import '../../ui/theme/otterly_theme.dart';
+ 
+ class DrinksScreen extends StatefulWidget {
+   const DrinksScreen({
+@@ -69,7 +70,10 @@ class _DrinksScreenState extends State<DrinksScreen> {
+                   color: Color(drink.colorArgb),
+                   borderRadius: BorderRadius.circular(17),
+                 ),
+-                child: DrinkIcon(drink.iconKey),
++                child: DrinkIcon(
++                  drink.iconKey,
++                  color: drinkForegroundColor(Color(drink.colorArgb)),
++                ),
+               ),
+               title: Text(
+                 localizedDrinkName(l10n, id: drink.id, storedName: drink.name),
+@@ -292,7 +296,11 @@ class _DrinkFormState extends State<_DrinkForm> {
+                         ),
+                       ),
+                       child: _color == argb
+-                          ? const Icon(Icons.check_rounded, size: 18)
++                          ? Icon(
++                              Icons.check_rounded,
++                              size: 18,
++                              color: drinkForegroundColor(Color(argb)),
++                            )
+                           : null,
+                     ),
+                   ),
+diff --git a/before/lib/features/today/today_screen.dart b/after/lib/features/today/today_screen.dart
+index 84a36c7..e5de775 100644
+--- a/before/lib/features/today/today_screen.dart
++++ b/after/lib/features/today/today_screen.dart
+@@ -5,6 +5,7 @@ import '../../domain/domain.dart';
+ import '../../ui/components/drink_icon.dart';
+ import '../../l10n/generated/app_localizations.dart';
+ import '../../ui/components/hydration_components.dart';
++import '../../ui/theme/otterly_theme.dart';
+ import '../../ui/mascot/animated_mascot.dart';
+ import '../../ui/motion/motion_preference.dart';
+ import '../../ui/progress/hydration_progress_hero.dart';
+@@ -287,6 +288,9 @@ class TodayScreen extends StatelessWidget {
+                               child: DrinkIcon(
+                                 drinksById[entry.drinkId]?.iconKey ??
+                                     'water_drop',
++                                color: drinkForegroundColor(
++                                  Color(entry.colorArgbAtLog),
++                                ),
+                               ),
+                             ),
+                             const SizedBox(width: 14),
+diff --git a/before/lib/ui/components/hydration_components.dart b/after/lib/ui/components/hydration_components.dart
+index ed4b0e1..273a238 100644
+--- a/before/lib/ui/components/hydration_components.dart
++++ b/after/lib/ui/components/hydration_components.dart
+@@ -1,5 +1,7 @@
+ import 'package:flutter/material.dart';
+ 
++import '../theme/otterly_theme.dart';
++
+ /// A consistent rounded surface used throughout the app.
+ class HydrationCard extends StatelessWidget {
+   const HydrationCard({
+@@ -129,10 +131,7 @@ class HydrationActionTile extends StatelessWidget {
+   @override
+   Widget build(BuildContext context) {
+     final theme = Theme.of(context);
+-    final labelColor =
+-        ThemeData.estimateBrightnessForColor(color) == Brightness.dark
+-        ? Colors.white
+-        : const Color(0xFF102425);
++    final labelColor = drinkForegroundColor(color);
+     return Semantics(
+       button: true,
+       enabled: onPressed != null,
+diff --git a/before/lib/ui/theme/otterly_theme.dart b/after/lib/ui/theme/otterly_theme.dart
+index 4914bc9..aee6f39 100644
+--- a/before/lib/ui/theme/otterly_theme.dart
++++ b/after/lib/ui/theme/otterly_theme.dart
+@@ -1,5 +1,11 @@
+ import 'package:flutter/material.dart';
+ 
++/// Keeps content on drink colors consistent across themes and screens.
++Color drinkForegroundColor(Color background) =>
++    ThemeData.estimateBrightnessForColor(background) == Brightness.dark
++    ? Colors.white
++    : const Color(0xFF102425);
++
+ @immutable
+ class HydrationColors extends ThemeExtension<HydrationColors> {
+   const HydrationColors({

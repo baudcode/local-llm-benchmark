@@ -1,0 +1,6 @@
+topic = "sql"
+title = "DuckDB query: images that hold every class of a set, with box size and shape filters"
+human_minutes = 20
+grade_timeout_s = 600
+outputs = ["query.sql"]
+context_files = []

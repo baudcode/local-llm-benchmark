@@ -1,0 +1,6 @@
+topic = "ml-eda"
+title = "Decide if the Indoor Object Detection Dataset has class distribution issues, with evidence"
+human_minutes = 10
+grade_timeout_s = 60
+outputs = ["answer.json"]
+context_files = []

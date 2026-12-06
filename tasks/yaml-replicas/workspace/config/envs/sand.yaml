@@ -1,0 +1,208 @@
+# Sandbox environment for the primary sandbox cluster.
+#
+# Which services run here, and at how many replicas, comes from the `sand`
+# column of config/services.yaml. This file carries only what the matrix does
+# not model: environment-wide behaviour.
+#
+# Sandbox sees well under half of production traffic; 0.4 is the measured
+# ratio of peak request rates over the last quarter.
+traffic_multiplier: 0.4
+health_check_timeout_s: 60
+
+# Fallback image pair for manual config patches. Automatic sandbox deployment
+# supplies the verified image suffix built or reused for its exact source commit.
+#
+# Suffix only: each worker group keeps its own cpu-/gpu- prefix and the cluster
+# keeps its registry. Both variants move together deliberately: a cluster
+# mixing builds resolves different library versions, and an app pickled on
+# one image cannot be loaded on the other.
+#
+# Never move this ahead of a pushed pair -- the tag has to exist in the
+# sandbox registry first. The builder only publishes images; the deploy
+# workflow orders image readiness, source upload and the cluster patch.
+ray_image_tag: develop-4be19c07
+
+# Accelerator is an environment-wide choice, not a property of a service. Every
+# service is written to run on either, and its own config names the accelerator
+# it would use in production; this key overrides that for the whole
+# environment. "cpu" rebuilds every deployment's sizing with no GPU so the
+# sandbox holds none, "gpu" puts as many as possible back on GPU. Change it
+# here rather than in any service's own config.
+accelerator: "cpu"
+
+# Every deployment is CPU-only under the accelerator above, so all of them are
+# pinned to the CPU worker groups -- the only ones advertising the cpu_workers
+# resource. If this environment is switched back to "gpu", the GPU groups do
+# not advertise cpu_workers and this applies only to what stays on CPU.
+cpu_ray_actor_options:
+  resources:
+    cpu_workers: 0.001
+
+# One warm replica per deployment, scaling up from there but deliberately.
+#
+# Every service sizes itself from production request rates in its own config
+# -- which asks the transcript assembler alone for 10 replicas -- and sandbox
+# traffic does not justify any of it. This floor replaces all of them at once.
+#
+# A floor of 1 rather than 0 everywhere: the deployments that used to scale to
+# zero here did so because they held a GPU. On CPU a warm replica is cheap,
+# and keeping one avoids a cold start on every first request.
+#
+# The window matters as much as the floor: the built-in 1 s / 5 s reacts to a
+# single request, so a lone sandbox call scales the whole environment out.
+# 10 s / 60 s makes it scale on a sustained trend instead.
+autoscaling_config:
+  min_replicas: 1
+  metrics_interval_s: 10
+  look_back_period_s: 60
+
+# The portal page's cluster-dashboard link. The dashboard is exposed only on
+# the private network; without this the portal has no URL to offer and hides
+# the row.
+env_vars:
+  TELEMETRY_EXPORTER_ENDPOINT: "http://sandbox-collector.telemetry.svc.cluster.local:4318"
+  # The corpus store lives in another account that the pods' own identity is
+  # denied. Rather than carry a second key, the store is mounted read-only on
+  # every worker container. These two point the corpus library at that mount,
+  # so every canonical corpus URI is read as a path and needs no credentials.
+  # The mount is in the cluster manifest, not here. Remove one and the other
+  # breaks: no mount and `local` resolves to a path that does not exist.
+  CORPUS_RESOLVER: "local"
+  CORPUS_ROOT: "/mnt/corpus-store/corpora"
+  MIXDOWN_WORKER_URL: "http://mixdown-sand.serving.svc.cluster.local:8000/mixdown/v0"
+  # The alternative harness is served by the same worker pods on the same
+  # port, under its own prefix. There is no separate worker for it; pointing
+  # here at one that does not exist made the facade answer 503 on every path.
+  MIXDOWN_ALT_WORKER_URL: "http://mixdown-sand.serving.svc.cluster.local:8000/mixdown_alt/v0"
+  SHOW_NOTES_MODEL: "notes-large-2"
+  CLUSTER_DASHBOARD_URL: "https://dashboard-sand.example.internal"
+  # The playground's library picker reads episodes from the library service
+  # and forwards the visitor's own bearer token, so it holds no credentials
+  # and each person sees only their own episodes.
+  # Which libraries the environment dropdown offers, and which it starts on.
+  # Hosts are a fixed allow-list -- the browser sends a key, never a URL, so
+  # the playground cannot be aimed at an arbitrary host.
+  PLAYGROUND_LIBRARY_ENVS: "sandbox,staging,app"
+  PLAYGROUND_LIBRARY_ENV_DEFAULT: "sandbox"
+  # One media host per library the dropdown offers: the playground's
+  # same-origin media proxy refuses anything not listed.
+  PLAYGROUND_MEDIA_HOSTS: "media.example.com,sandbox-media.example.com,staging-media.example.com,media-cdn.example.com"
+
+overrides:
+  mixdown_v0/Mixdown:
+    ray_actor_options: {num_cpus: 0.1, memory: 268435456}
+  mixdown_alt_v0/MixdownAlt:
+    ray_actor_options: {num_cpus: 0.1, memory: 268435456}
+
+  # loudness/v2 sizes itself for a GPU: 0.2 CPU, 1.5 GiB, 1.6 s a clip, so 38
+  # in flight fit its 60 s target. On this environment's CPU none of that holds:
+  #  - a clip takes ~40 s and the replica runs one at a time, so 38 let the
+  #    first replica swallow a whole episode while fresh replicas idled;
+  #  - a replica idles at 1 GB, climbs to 3-4.3 GB serving clips one by one
+  #    and to 6.4 GB with two in flight. Declared at 1.5 GiB and packed three
+  #    to a node, a scale-out overran the small worker pods: nodes went down
+  #    with their proxy and every other replica on them;
+  #  - a fifth of a core makes the runtime run the model on one thread.
+  # 6 GiB keeps it off the small workers and at most two per large one; 3 CPUs
+  # give the model three threads and also fit two per node; one request in
+  # flight keeps the memory peak at the one-at-a-time figure, the rest waits
+  # at the proxy where the autoscaler counts it. An episode arrives as N clips
+  # at once and is done in minutes, so the env-wide 10 s / 60 s ramp -- meant
+  # to ignore a lone call -- costs each episode a minute of scaling; this
+  # stage reacts in seconds.
+  loudness_v2/LoudnessModel:
+    max_ongoing_requests: 1
+    ray_actor_options: {num_cpus: 3, memory: 6442450944}
+    autoscaling_config: {max_replicas: 12, metrics_interval_s: 2, look_back_period_s: 10, upscale_delay_s: 5}
+  # Resampling is the next stage of the same burst (two in flight by design,
+  # ~35 s a clip on CPU); same window so the two stages scale together.
+  resample_v0/Resampler:
+    autoscaling_config: {metrics_interval_s: 2, look_back_period_s: 10, upscale_delay_s: 5}
+
+  # Integration workers retain one replica during the sandbox rollout.
+  scorecard-bridge/QueueWorker:
+    num_replicas: 1
+
+# Non-secret connection settings, scoped by application name.
+application_env_vars:
+  annotator_v0:
+    ANNOTATOR_PUBLIC_URL: https://serve-sand.example.internal/annotator/v0
+    ANNOTATOR_DB_HOST: postgres-direct.serving.svc.cluster.local
+    ANNOTATOR_DB_NAME: studio_pipelines
+    ANNOTATOR_DB_USER: studio_app
+    ANNOTATOR_DB_SCHEMA: annotator
+    ANNOTATOR_STORAGE_BUCKET: process-sandbox
+    ANNOTATOR_STORAGE_REGION: region-west
+    ANNOTATOR_STORAGE_PREFIX: annotator/sandbox
+    ANNOTATOR_MEDIA_ROOT: /mnt/process-sandbox/annotator/sandbox
+  scorecard_v0:
+    SCORECARD_WORKER_URL: http://scorecard-sand.serving.svc.cluster.local:8000/scorecard/v0
+  scorecard-bridge:
+    TELEMETRY_ENDPOINT: http://sandbox-collector.telemetry.svc.cluster.local:4318
+    HISTORY_STORE_BUCKET: process-sandbox
+    HISTORY_STORE_ENVIRONMENT: sandbox
+    HISTORY_STORE_REGION: region-west
+    HISTORY_STORE_CACHE_HOST: cache.serving.svc.cluster.local
+    QUEUE_URL: https://queue.example.internal/sandbox/scorecard-input
+    QUEUE_DLQ_URL: https://queue.example.internal/sandbox/scorecard-dlq
+    QUEUE_REGION: region-east
+    BRIDGE_ENDPOINT: http://scorecard-sand.serving.svc.cluster.local:8000/scorecard/v0/
+    TOPIC_ID: topic://sandbox/output
+    TOPIC_REGION: region-east
+  show_notes_v0:
+    # Direct-call defaults; the order consumer selects and freezes its own explicit profile.
+    SHOW_NOTES_MODEL: "notes-large-2.1"
+    # Company model gateway with this service's own sandbox virtual key.
+    SHOW_NOTES_PROVIDER: "gateway"
+    SHOW_NOTES_PROVIDER_BASE_URL: "https://gateway.example.com/v1"
+    SHOW_NOTES_API_KEY_ENV: "SHOW_NOTES_GATEWAY_API_KEY"
+    SHOW_NOTES_PRICE_FILE: "studio/show_notes/v0/data/notes-large-price.json"
+    SHOW_NOTES_PROVIDER_TRACE_ENABLED: "true"
+    SHOW_NOTES_PROVIDER_TRACE_PROJECT: "project-sandbox-notes"
+    SHOW_NOTES_PROVIDER_TRACE_STARTUP_PROBE: "true"
+    SHOW_NOTES_TRACE_ENABLED: "true"
+    SHOW_NOTES_TRACE_ENVIRONMENT: "sand"
+    SHOW_NOTES_TRACE_RETENTION_DAYS: "365"
+    SHOW_NOTES_TRACE_PASSWORD_ENV: "SHOW_NOTES_TRACKER_PASSWORD"
+    TRACKER_URI: "https://tracker.example.com"
+    TRACKER_USERNAME: "studio-team"
+    TRACKER_PASSWORD: ""
+    TRACKER_TOKEN: ""
+    TRACKER_EXPERIMENT_ID: "108"
+    HISTORY_STORE_BUCKET: process-sandbox
+    HISTORY_STORE_ENVIRONMENT: sandbox
+    HISTORY_STORE_REGION: region-west
+    # One pinned job needs a reserve above its measured dispatch bound.
+    SHOW_NOTES_MAX_COST: "4.0"
+    # Shadow runs pin 600 s per episode; the default cap is 180 s.
+    SHOW_NOTES_MAX_DEADLINE_S: "600"
+  # The fixture is parked in the matrix; its settings stay so that un-parking
+  # is a one-line change.
+  echo_consumer_v0:
+    HISTORY_STORE_BUCKET: process-sandbox
+    HISTORY_STORE_ENVIRONMENT: sandbox
+    HISTORY_STORE_REGION: region-west
+    HISTORY_STORE_CACHE_HOST: cache.serving.svc.cluster.local
+    TELEMETRY_ENDPOINT: http://sandbox-collector.telemetry.svc.cluster.local:4318
+    QUEUE_URL: https://queue.example.internal/sandbox/echo-input
+    QUEUE_DLQ_URL: https://queue.example.internal/sandbox/echo-dlq
+    QUEUE_REGION: region-east
+    TOPIC_ID: topic://sandbox/output
+    TOPIC_REGION: region-east
+    ECHO_BUCKET: process-sandbox
+    ECHO_STORE_REGION: region-west
+    ECHO_CACHE_URL: sentinel://cache.serving.svc.cluster.local:26379/1
+  receipt_indexer_v0:
+    TELEMETRY_ENDPOINT: http://sandbox-collector.telemetry.svc.cluster.local:4318
+    HISTORY_STORE_BUCKET: process-sandbox
+    HISTORY_STORE_ENVIRONMENT: sandbox
+    HISTORY_STORE_REGION: region-west
+    HISTORY_STORE_CACHE_HOST: cache.serving.svc.cluster.local
+    QUEUE_URL: https://queue.example.internal/sandbox/request-history
+    QUEUE_DLQ_URL: https://queue.example.internal/sandbox/request-history-dlq
+    QUEUE_REGION: region-east
+  event_monitor_v0:
+    TELEMETRY_ENDPOINT: http://sandbox-collector.telemetry.svc.cluster.local:4318
+    QUEUE_URL: https://queue.example.internal/sandbox/event-monitor
+    QUEUE_DLQ_URL: https://queue.example.internal/sandbox/event-monitor-dlq
+    QUEUE_REGION: region-east

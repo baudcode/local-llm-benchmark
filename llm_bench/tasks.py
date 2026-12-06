@@ -1,0 +1,142 @@
+"""Load, prepare, grade and prove benchmark tasks.
+
+A task is a folder in ``tasks/`` with ``task.toml``, ``instruction.md``,
+``workspace/``, ``tests/grade.sh`` and ``solution/apply.sh``.
+"""
+
+import json
+import shutil
+import subprocess
+import tempfile
+import tomllib
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from llm_bench import paths
+from llm_bench.clean import remove
+from llm_bench.sandbox import base_env, stop_group
+
+
+@dataclass
+class Task:
+    """Static description of one task."""
+
+    id: str
+    path: Path
+    topic: str
+    title: str
+    human_minutes: int
+    grade_timeout_s: int
+    outputs: tuple[str, ...]
+    context_files: tuple[str, ...]
+
+
+@dataclass
+class Grade:
+    """Result of one grading run."""
+
+    task: str
+    passed: bool
+    exit_code: int
+    checks: dict[str, bool]
+    log_tail: str
+
+
+def load_task(task_id: str) -> Task:
+    """Read ``task.toml`` of a task.
+
+    Args:
+        task_id: Folder name in ``tasks/``.
+
+    Returns:
+        The task description.
+    """
+    path = paths.TASKS / task_id
+    meta = tomllib.loads((path / "task.toml").read_text())
+    return Task(
+        id=task_id,
+        path=path,
+        topic=meta["topic"],
+        title=meta["title"],
+        human_minutes=int(meta["human_minutes"]),
+        grade_timeout_s=int(meta.get("grade_timeout_s", 900)),
+        outputs=tuple(meta.get("outputs", [])),
+        context_files=tuple(meta.get("context_files", [])),
+    )
+
+
+def task_ids(selector: str) -> list[str]:
+    """Resolve ``all``, one task id or a comma-separated list to task ids."""
+    if selector != "all":
+        return selector.split(",")
+    return sorted(p.parent.name for p in paths.TASKS.glob("*/task.toml"))
+
+
+def prepare(task: Task, workdir: Path) -> None:
+    """Copy the start files and the instruction into an empty work folder."""
+    if workdir.exists() and any(workdir.iterdir()):
+        raise SystemExit(f"{workdir} is not empty")
+    shutil.copytree(task.path / "workspace", workdir, dirs_exist_ok=True, symlinks=True)
+    shutil.copy(task.path / "instruction.md", workdir / "INSTRUCTION.md")
+
+
+def grade(task: Task, workdir: Path) -> Grade:
+    """Run the hidden grader of a task on a work folder.
+
+    The grader gets a minimal environment without the secrets of the user, and
+    a temporary folder of its own that is deleted after the grade. At the time
+    limit, the grader and all processes that it started are stopped.
+    """
+    tmp = Path(tempfile.mkdtemp(prefix="grade-")).resolve()
+    result_file = tmp / "result.json"
+    result_file.touch()
+    env = base_env() | {"TMPDIR": str(tmp), "RESULT_FILE": str(result_file), "TASK_DIR": str(task.path)}
+    cmd = ["bash", str(task.path / "tests" / "grade.sh"), str(workdir.resolve())]
+    try:
+        code, log = _run_grader(cmd, env, task.grade_timeout_s)
+        checks = _read_checks(result_file)
+    finally:
+        remove(tmp)
+    passed = code == 0 and all(checks.values())
+    return Grade(task=task.id, passed=passed, exit_code=code, checks=checks, log_tail=log[-3000:])
+
+
+def _run_grader(cmd: list[str], env: dict[str, str], timeout_s: int) -> tuple[int, str]:
+    """Run a grader in its own process group. Return its exit code (124 at the time limit) and its output."""
+    proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+    try:
+        out, _ = proc.communicate(timeout=timeout_s)
+        return proc.returncode, out.decode(errors="replace")
+    except subprocess.TimeoutExpired:
+        stop_group(proc)
+        out, _ = proc.communicate()
+        return 124, out.decode(errors="replace") + f"\ngrader timeout after {timeout_s} s"
+
+
+def _read_checks(result_file: Path) -> dict[str, bool]:
+    """Read the optional per-check results that a grader wrote."""
+    text = result_file.read_text().strip()
+    if not text:
+        return {}
+    return {name: bool(value) for name, value in json.loads(text).get("checks", {}).items()}
+
+
+def check(task: Task) -> bool:
+    """Prove a task: the start state must fail and the oracle must pass."""
+    with tempfile.TemporaryDirectory(prefix=f"bench-{task.id}-") as tmp:
+        workdir = Path(tmp) / "work"
+        workdir.mkdir()
+        prepare(task, workdir)
+        null = grade(task, workdir)
+        apply = subprocess.run(
+            ["bash", str(task.path / "solution" / "apply.sh"), str(workdir)],
+            capture_output=True,
+            text=True,
+            timeout=task.grade_timeout_s,
+        )
+        oracle = grade(task, workdir)
+    ok = (not null.passed) and apply.returncode == 0 and oracle.passed
+    print(f"{task.id}: null={'pass' if null.passed else 'fail'} oracle={'pass' if oracle.passed else 'fail'} -> {'OK' if ok else 'BROKEN'}")
+    if not ok:
+        print(json.dumps({"null": asdict(null), "apply": apply.stderr[-1500:], "oracle": asdict(oracle)}, indent=1))
+    return ok

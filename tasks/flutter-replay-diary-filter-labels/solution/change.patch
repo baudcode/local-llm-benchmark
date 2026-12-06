@@ -1,0 +1,98 @@
+diff --git a/before/lib/app/home_shell.dart b/after/lib/app/home_shell.dart
+index 0639bb0..dea9f31 100644
+--- a/before/lib/app/home_shell.dart
++++ b/after/lib/app/home_shell.dart
+@@ -153,12 +153,12 @@ class _HomeShellState extends State<HomeShell> {
+                   destinations: _destinations,
+                 ),
+           floatingActionButton: canAddEntry
+-              ? FloatingActionButton.extended(
++              ? FloatingActionButton(
+                   key: const ValueKey<String>('new-entry'),
+                   heroTag: 'new-entry-fab',
+                   onPressed: _addEntry,
+-                  icon: const Icon(Icons.add_a_photo_outlined),
+-                  label: const Text('New moment'),
++                  tooltip: 'New moment',
++                  child: const Icon(Icons.add_a_photo_outlined),
+                 )
+               : null,
+         );
+diff --git a/before/lib/features/diaries/diary_filter_action.dart b/after/lib/features/diaries/diary_filter_action.dart
+index 55bacc8..7731435 100644
+--- a/before/lib/features/diaries/diary_filter_action.dart
++++ b/after/lib/features/diaries/diary_filter_action.dart
+@@ -24,7 +24,7 @@ class DiaryFilterAction extends StatelessWidget {
+       itemBuilder: (context) => <PopupMenuEntry<String>>[
+         _item(
+           id: _allDiaries,
+-          label: 'All diaries',
++          label: 'All',
+           selected: selectedDiary == null,
+         ),
+         const PopupMenuDivider(),
+@@ -50,10 +50,10 @@ class DiaryFilterAction extends StatelessWidget {
+             ConstrainedBox(
+               constraints: const BoxConstraints(maxWidth: 110),
+               child: Text(
+-                selectedDiary?.name ?? 'All diaries',
++                selectedDiary?.name ?? 'All',
+                 maxLines: 1,
+                 overflow: TextOverflow.ellipsis,
+-                style: Theme.of(context).textTheme.labelLarge,
++                style: Theme.of(context).textTheme.bodyLarge,
+               ),
+             ),
+             const SizedBox(width: 2),
+diff --git a/before/lib/features/timeline/timeline_screen.dart b/after/lib/features/timeline/timeline_screen.dart
+index ae0f052..47ee75d 100644
+--- a/before/lib/features/timeline/timeline_screen.dart
++++ b/after/lib/features/timeline/timeline_screen.dart
+@@ -125,7 +125,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
+                 icon: const Icon(Icons.close),
+               )
+             : null,
+-        title: Text(isSelecting ? '$selectedCount selected' : 'Timeline'),
++        title: isSelecting ? Text('$selectedCount selected') : null,
+         actions: <Widget>[
+           if (isSelecting) ...<Widget>[
+             if (selectedCount == 1)
+diff --git a/before/test/features/diaries/diary_archiving_test.dart b/after/test/features/diaries/diary_archiving_test.dart
+index 38ebf5b..b008e12 100644
+--- a/before/test/features/diaries/diary_archiving_test.dart
++++ b/after/test/features/diaries/diary_archiving_test.dart
+@@ -200,7 +200,7 @@ void main() {
+       await tester.tap(find.byKey(const ValueKey<String>('diary-filter')));
+       await tester.pumpAndSettle();
+ 
+-      expect(find.text('All diaries'), findsWidgets);
++      expect(find.text('All'), findsWidgets);
+       expect(find.text('Work'), findsOneWidget);
+       expect(find.text('Old'), findsNothing);
+     });
+diff --git a/before/test/features/diary_filter_test.dart b/after/test/features/diary_filter_test.dart
+index 3e2068a..7787b86 100644
+--- a/before/test/features/diary_filter_test.dart
++++ b/after/test/features/diary_filter_test.dart
+@@ -38,7 +38,7 @@ void main() {
+ 
+     await tester.tap(find.byKey(const ValueKey<String>('diary-filter')));
+     await tester.pumpAndSettle();
+-    await tester.tap(find.text('All diaries').last);
++    await tester.tap(find.text('All').last);
+     await tester.pumpAndSettle();
+ 
+     expect(find.text('Everyday memory'), findsOneWidget);
+diff --git a/before/test/features/search/journal_search_screen_test.dart b/after/test/features/search/journal_search_screen_test.dart
+index b4fb76d..e8f25e5 100644
+--- a/before/test/features/search/journal_search_screen_test.dart
++++ b/after/test/features/search/journal_search_screen_test.dart
+@@ -194,7 +194,7 @@ void main() {
+ 
+     await tester.tap(find.byKey(const ValueKey<String>('diary-filter')));
+     await tester.pumpAndSettle();
+-    await tester.tap(find.text('All diaries').last);
++    await tester.tap(find.text('All').last);
+     await tester.pumpAndSettle();
+     await tester.pump(const Duration(milliseconds: 121));
+     await tester.pump();

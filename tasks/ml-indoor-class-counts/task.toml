@@ -1,0 +1,6 @@
+topic = "ml-eda"
+title = "Count the boxes of each class in the Indoor Object Detection Dataset"
+human_minutes = 10
+grade_timeout_s = 60
+outputs = ["result.json"]
+context_files = []

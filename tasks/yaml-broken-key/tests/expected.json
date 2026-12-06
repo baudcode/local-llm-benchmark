@@ -1,0 +1,8 @@
+{
+  "case-1": "overrides.scorecard-bridge/QueueWorker",
+  "case-2": "application_env_vars.fingerprint_v0",
+  "case-3": "application_env_vars.receipt_indexer_v0.QUEUE_MAX_RETRIES",
+  "case-4": "overrides.resample_v0/Resampler.autoscaling_config.look_back_period",
+  "case-5": "overrides.Resampler.max_ongoing_requests",
+  "case-6": "overrides.DenseMatcher"
+}

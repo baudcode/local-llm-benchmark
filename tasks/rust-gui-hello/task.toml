@@ -1,0 +1,6 @@
+topic = "rust-gui"
+title = "Create a Rust desktop app (eframe/egui 0.37) that shows a centred \"Hello World\""
+human_minutes = 15
+grade_timeout_s = 900
+outputs = ["Cargo.toml", "src/lib.rs", "src/main.rs"]
+context_files = []

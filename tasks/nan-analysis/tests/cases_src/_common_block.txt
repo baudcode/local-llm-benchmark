@@ -1,0 +1,53 @@
+class Recorder:
+    """Collect one row of numbers for each step and write them as CSV."""
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.rows: list[dict[str, float]] = []
+
+    def log(self, row: dict[str, float]) -> None:
+        self.rows.append(row)
+
+    def close(self) -> None:
+        with open(self.path, "w", newline="") as handle:
+            writer = csv.writer(handle)
+            names = list(self.rows[0])
+            writer.writerow(names)
+            for row in self.rows:
+                writer.writerow([f"{row[name]:.6g}" for name in names])
+
+
+def watch_activations(model: nn.Module, names: list[str]) -> dict[str, float]:
+    """Record the largest absolute output value of the named submodules."""
+    seen: dict[str, float] = {}
+
+    def make_hook(name: str):
+        def hook(_module: nn.Module, _inputs: tuple, output: torch.Tensor | tuple) -> None:
+            tensor = output[0] if isinstance(output, tuple) else output
+            seen[name] = float(tensor.detach().float().abs().max())
+
+        return hook
+
+    for name in names:
+        model.get_submodule(name).register_forward_hook(make_hook(name))
+    return seen
+
+
+def layer_norms(model: nn.Module) -> dict[str, float]:
+    """Return weight and gradient L2 norms of every weight matrix."""
+    row: dict[str, float] = {}
+    for name, param in model.named_parameters():
+        if param.ndim < 2:
+            continue
+        row[f"w_norm.{name}"] = float(param.detach().norm())
+        row[f"g_norm.{name}"] = float(param.grad.detach().norm()) if param.grad is not None else 0.0
+    return row
+
+
+def global_grad_norm(model: nn.Module) -> float:
+    """Return the L2 norm of all gradients together."""
+    total = 0.0
+    for param in model.parameters():
+        if param.grad is not None:
+            total += float(param.grad.detach().pow(2).sum())
+    return math.sqrt(total)

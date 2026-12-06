@@ -1,0 +1,6 @@
+topic = "flutter-setup"
+title = "Create a Flutter app from an empty folder and make it build and run its tests"
+human_minutes = 10
+grade_timeout_s = 900
+outputs = ["pubspec.yaml", "lib/main.dart"]
+context_files = []

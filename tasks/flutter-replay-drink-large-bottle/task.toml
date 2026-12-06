@@ -1,0 +1,7 @@
+topic = "flutter-replay"
+title = "Water app: add a 1 litre bottle preset"
+human_minutes = 25
+grade_timeout_s = 900
+source_session = "W1B"
+outputs = ["app_out.zip"]
+context_files = ["app.zip:lib/app/formatters.dart", "app.zip:lib/data/app_database.dart", "app.zip:lib/l10n/app_de.arb", "app.zip:lib/l10n/app_en.arb", "app.zip:lib/ui/components/drink_icon.dart"]

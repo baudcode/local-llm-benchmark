@@ -1,0 +1,18 @@
+{
+  "run_1": {
+    "overfit": false,
+    "best_val_epoch": 46
+  },
+  "run_2": {
+    "overfit": true,
+    "best_val_epoch": 15
+  },
+  "run_3": {
+    "overfit": false,
+    "best_val_epoch": 53
+  },
+  "run_4": {
+    "overfit": true,
+    "best_val_epoch": 15
+  }
+}

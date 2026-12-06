@@ -1,0 +1,4 @@
+test/bench_requirements_test.dart
+test/features/diaries/diary_archiving_test.dart
+test/features/diary_filter_test.dart
+test/features/search/journal_search_screen_test.dart

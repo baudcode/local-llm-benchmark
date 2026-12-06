@@ -1,0 +1,6 @@
+[project]
+name = "yaml-replicas-grader"
+version = "0.1.0"
+description = "Pinned grader environment for the yaml-replicas task (standard library only)"
+requires-python = "==3.12.*"
+dependencies = []
