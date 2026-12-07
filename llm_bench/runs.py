@@ -141,6 +141,8 @@ def run_model(task: Task, model: ModelDef, agent: Agent, limits: Limits, log: Ru
     result = grade(task, workdir)
     invalid = invalid_reason(stats, result.exit_code, limits.context_tokens)
     record = {"task": task.id, "topic": task.topic, "model": model.name, "stamp": stamp, "passed": result.passed and not invalid, "invalid": invalid, "checks": result.checks}
+    if result.score is not None and not invalid:
+        record["score"] = result.score
     record |= {
         "reasoning_effort": model.reasoning_effort,
         "agent_name": agent.name,
@@ -162,6 +164,8 @@ def run_model(task: Task, model: ModelDef, agent: Agent, limits: Limits, log: Ru
         log.note(f"checks that did not pass: {', '.join(failed)}", warn=True)
     verdict = f"INVALID ({invalid})" if invalid else "PASS" if result.passed else "fail"
     text = f"{task.id}: {verdict}  checks {sum(result.checks.values())}/{len(result.checks)}  steps {stats.steps}  {stats.seconds:.0f} s  stop={stats.stop_reason}"
+    if "score" in record:
+        text += f"  score={record['score']}"
     log.result(text, "invalid" if invalid else "pass" if result.passed else "fail")
     return None if invalid else result.passed
 

@@ -66,6 +66,14 @@ class ReportTest(unittest.TestCase):
         self.assertIn("| `t2` | | running | | 1 | 10 | 2 |", text)
 
 
+    def test_scored_runs_rank_passing_mappings_only(self) -> None:
+        text = self.write({**OLD, "score": 96}, {**NEW, "score": 50},
+                          {**NEW, "stamp": "3", "score": 72, "passed": True})
+        scores = text.split("## Scored runs", 1)[1]
+        self.assertLess(scores.index("| 72 |"), scores.index("| 96 |"))
+        self.assertNotIn("| 50 |", scores)
+
+
 class InvalidTest(unittest.TestCase):
     """Rules that say when a run does not measure the model."""
 

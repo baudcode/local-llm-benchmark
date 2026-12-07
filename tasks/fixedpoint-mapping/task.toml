@@ -1,0 +1,6 @@
+topic = "fixed-point"
+title = "Minimize arithmetic in a fourth-order fixed-point modulator"
+human_minutes = 45
+grade_timeout_s = 90
+outputs = ["mapping.json"]
+context_files = ["arch_params.json"]

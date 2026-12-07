@@ -113,6 +113,7 @@ Rules for a task:
 - The agent sees `instruction.md` and `workspace/` only. Do not give it `tests/` or `solution/`.
 - `grade.sh` grades the result, not the method. A different correct answer must pass.
 - `grade.sh` can write `{"checks": {"<name>": true}}` to `$RESULT_FILE`. A task passes when the exit code is 0 and all checks are true.
+- A grader can include a nonnegative integer `score` in the same object. Valid passing runs retain the score and the model report ranks scores within each task, lowest first.
 - The grader pins its own environment (a `uv` project in `tests/`, or a fixed tool version). It does not use packages from the work folder.
 - The grader gets a minimal environment: `PATH` with the tools, `HOME`, `LANG`, `TERM`, `PUB_CACHE`, `RESULT_FILE`, `TASK_DIR` and `TMPDIR`. It does not get the other variables of your shell, for example API keys or AWS credentials. Use `$TMPDIR` (`mktemp` does this) for temporary files: the harness deletes it after each grade, also after a time-out. At the time limit, the harness stops the grader and all the processes that it started.
 - `check` must print `OK` before a model run counts. A start state that passes, or an oracle that fails, is a broken task.

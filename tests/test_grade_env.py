@@ -43,6 +43,15 @@ class GradeEnvTest(unittest.TestCase):
         self.assertEqual((passed, code), (False, 0))
         self.assertFalse(Path((self.work / "tmp.txt").read_text().strip()).exists())
 
+    def test_only_passing_grades_retain_numeric_scores(self) -> None:
+        task = Task("t", self.task_dir, "demo", "t", 1, 30, (), ())
+        script = self.task_dir / "tests" / "grade.sh"
+        script.write_text('echo \'{"checks":{"valid":true},"score":42}\' > "$RESULT_FILE"\n')
+        self.assertEqual(grade(task, self.work).score, 42)
+        with script.open("a") as out:
+            out.write("exit 1\n")
+        self.assertIsNone(grade(task, self.work).score)
+
     def test_time_limit_stops_the_processes_of_the_grader(self) -> None:
         script = '(sleep 2; touch "$1/late.txt") &\nsleep 30\n'
         start = time.time()

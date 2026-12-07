@@ -41,6 +41,7 @@ class Grade:
     exit_code: int
     checks: dict[str, bool]
     log_tail: str
+    score: int | None = None
 
 
 def load_task(task_id: str) -> Task:
@@ -96,11 +97,14 @@ def grade(task: Task, workdir: Path) -> Grade:
     cmd = ["bash", str(task.path / "tests" / "grade.sh"), str(workdir.resolve())]
     try:
         code, log = _run_grader(cmd, env, task.grade_timeout_s)
-        checks = _read_checks(result_file)
+        details = _read_result(result_file)
     finally:
         remove(tmp)
+    checks = {name: bool(value) for name, value in details.get("checks", {}).items()}
     passed = code == 0 and all(checks.values())
-    return Grade(task=task.id, passed=passed, exit_code=code, checks=checks, log_tail=log[-3000:])
+    score = details.get("score")
+    return Grade(task=task.id, passed=passed, exit_code=code, checks=checks, log_tail=log[-3000:],
+                 score=score if passed and type(score) is int and score >= 0 else None)
 
 
 def _run_grader(cmd: list[str], env: dict[str, str], timeout_s: int) -> tuple[int, str]:
@@ -115,12 +119,12 @@ def _run_grader(cmd: list[str], env: dict[str, str], timeout_s: int) -> tuple[in
         return 124, out.decode(errors="replace") + f"\ngrader timeout after {timeout_s} s"
 
 
-def _read_checks(result_file: Path) -> dict[str, bool]:
-    """Read the optional per-check results that a grader wrote."""
+def _read_result(result_file: Path) -> dict:
+    """Read the optional checks and score that a grader wrote."""
     text = result_file.read_text().strip()
     if not text:
         return {}
-    return {name: bool(value) for name, value in json.loads(text).get("checks", {}).items()}
+    return json.loads(text)
 
 
 def check(task: Task) -> bool:
