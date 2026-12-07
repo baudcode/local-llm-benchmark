@@ -104,6 +104,16 @@ def report(model: str) -> Path:
     lines.append("")
     for agent in sorted({agent_of(rec) for rec in records}):
         lines += [_total_line(agent, [rec for rec in records if agent_of(rec) == agent]), ""]
+    scored = sorted((rec for rec in records if rec.get("passed") and "score" in rec),
+                    key=lambda rec: (rec["task"], rec["score"], rec["stamp"]))
+    if scored:
+        lines += ["## Scored runs", "", "Lower scores are better within each task.", "",
+                  "| Task | Agent | Run | Score |", "|---|---|---|---:|"]
+        lines += [
+            f"| `{rec['task']}` | {agent_of(rec)} | {rec['stamp']} | {rec['score']} |"
+            for rec in scored
+        ]
+        lines.append("")
     if skipped:
         for unavailable, heading in ((False, "Tasks that do not fit this model"), (True, "Tasks skipped for availability")):
             notes = [f"- `{task}` ({agent}): {rec['skipped']}" for (task, agent), rec in skipped.items() if (rec.get("skip_kind") == "unavailable") == unavailable]
