@@ -30,6 +30,7 @@ class Task:
     outputs: tuple[str, ...]
     context_files: tuple[str, ...]
     skip_reason: str = ""
+    images: tuple[str, ...] = ()
 
 
 @dataclass
@@ -64,6 +65,7 @@ def load_task(task_id: str) -> Task:
         outputs=tuple(meta.get("outputs", [])),
         context_files=tuple(meta.get("context_files", [])),
         skip_reason=meta.get("skip_reason", ""),
+        images=tuple(meta.get("images", [])),
     )
 
 

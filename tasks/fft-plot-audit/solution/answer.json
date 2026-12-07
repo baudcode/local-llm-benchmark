@@ -1,0 +1,18 @@
+{
+  "clipped_noise": "top",
+  "lower_axis_limit_db": -160,
+  "peak_symbol": "absent",
+  "band_guide_khz": 20,
+  "band_guide_labeled": false,
+  "tone_guide": "overlaps_peak",
+  "tone_khz": [5.501, 16.502],
+  "legend_present": false,
+  "notes": "The top noise trace disappears below the −160 dB axis floor. Both tones need a distinct symbol at 0 dB. The red dashed lines pass through those points and compete with the peak, while the unlabeled black dotted line at 20 kHz has a different purpose. A legend could distinguish the spectrum, tone, harmonics and band edge. The windowed powers put both panels above 146 dB for SQNR and SINAD, so the bottom panel's apparent floor and 69.8 dB figure are consistent with spectral leakage in the rectangular-window estimate.",
+  "bonus": {
+    "bottom_floor": "spectral_leakage",
+    "top_sqnr_db": 147.15,
+    "top_sinad_db": 146.67,
+    "bottom_sqnr_db": 147.09,
+    "bottom_sinad_db": 147.09
+  }
+}
