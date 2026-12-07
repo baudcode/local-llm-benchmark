@@ -74,9 +74,10 @@ def first_prompt(space: Workspace) -> str:
     return TASK_PROMPT + (ENV_NOTE if space.env_dir else "") + outputs_note(space)
 
 
-def exec_argv(command: list[str], workdir: Path, prompt: str) -> list[str]:
+def exec_argv(command: list[str], workdir: Path, prompt: str, images: tuple[str, ...] = ()) -> list[str]:
     """Build the command line that starts a Codex session in a work folder."""
-    return [*command, "exec", *EXEC_FLAGS, "-C", str(workdir), prompt]
+    image_args = [arg for name in images for arg in ("--image", str(workdir / name))]
+    return [*command, "exec", *EXEC_FLAGS, *image_args, "-C", str(workdir), prompt]
 
 
 def resume_argv(command: list[str], prompt: str) -> list[str]:
@@ -266,6 +267,8 @@ def keep_sessions(home: Path, transcript: Path) -> None:
 class CodexAgent:
     """Codex CLI as the agent."""
 
+    supports_images = True
+
     def __init__(self, definition: AgentDef) -> None:
         self.name = definition.name
         path = definition.command or shutil.which("codex") or ""
@@ -314,7 +317,8 @@ class CodexAgent:
         home = prepare_home(space.workdir.parent, model, limits.context_tokens, space)
         stats = RunStats()
         progress.note(f"Codex home: {home}")
-        code = call(exec_argv(self.command, space.workdir, first_prompt(space)), space, model, home, transcript, deadline - time.time(), progress)
+        argv = exec_argv(self.command, space.workdir, first_prompt(space), space.images)
+        code = call(argv, space, model, home, transcript, deadline - time.time(), progress)
         while code == 0 and space.missing_outputs() and stats.finish_rejections < MAX_RESUMES and time.time() < deadline:
             stats.finish_rejections += 1
             note = f"The task is not complete. These answer files do not exist: {', '.join(space.missing_outputs())}. Write them."

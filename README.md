@@ -119,6 +119,7 @@ Rules for a task:
 - `human_minutes` is the time that an engineer who knows the stack needs.
 - `outputs` is the list of answer files that the agent must make, relative to the work folder. The agent gets a message when it stops while one of them does not exist. Use `[]` when the task only changes files that exist.
 - `context_files` is the list of work folder files that the model must read and hold together to do the task (rules, code to change). Use `app.zip:path` for a member of a zip. Do not list data files that a program must process.
+- Use `images` to list paths relative to `workspace/` to attach to the initial prompt. These tasks require the Codex agent and a vision-capable endpoint. Agents without image input support skip them.
 - Set `skip_reason` in `task.toml` when an external dependency makes a task temporarily unavailable. `list`, `check`, and `run` show the reason. Remove the key to re-enable the task.
 - A task has nothing that is specific to one model or one agent.
 

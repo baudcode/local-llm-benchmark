@@ -3,7 +3,7 @@
 import json
 import platform
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -130,7 +130,7 @@ def run_model(task: Task, model: ModelDef, agent: Agent, limits: Limits, log: Ru
     try:
         sandbox = tag.sandbox_backend != "none"
         flutter_cache = stage_flutter_cache(tmp) if sandbox and task.topic.startswith("flutter-") else None
-        space = Workspace(workdir.resolve(), env_dir, task.outputs, tmp, flutter_cache, sandbox)
+        space = Workspace(workdir.resolve(), env_dir, task.outputs, tmp, flutter_cache, sandbox, images=task.images)
         stats = agent.run(space, model, limits, transcript, log)
     finally:
         remove(tmp)
@@ -199,6 +199,12 @@ def run_batch(tasks: list[Task], model: ModelDef, agent: Agent, max_steps: int, 
     Returns:
         0 when the batch is complete, 2 when the preflight failed or the stop rule stopped the batch.
     """
+    if not getattr(agent, "supports_images", False):
+        tasks = [
+            replace(task, skip_reason=f"agent {agent.name} does not support image inputs")
+            if task.images and not task.skip_reason else task
+            for task in tasks
+        ]
     runnable = [task for task in tasks if not task.skip_reason]
     if not runnable:
         tag = BatchTag(time.strftime("%Y%m%d-%H%M%S"), digest, max_minutes, max_steps, 0)

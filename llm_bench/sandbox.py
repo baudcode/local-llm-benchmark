@@ -92,6 +92,7 @@ class Workspace:
     tmp_dir: Path | None = None
     flutter_cache: Path | None = None
     sandbox: bool = True
+    images: tuple[str, ...] = ()
 
     def missing_outputs(self) -> list[str]:
         """Return the declared answer files that do not exist."""

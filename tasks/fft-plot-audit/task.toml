@@ -1,0 +1,6 @@
+topic = "visual-analysis"
+title = "Audit a two-panel FFT spectrum from its rendered figure"
+human_minutes = 10
+grade_timeout_s = 15
+outputs = ["answer.json"]
+images = ["spectra.png"]

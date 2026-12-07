@@ -62,6 +62,11 @@ class ShellTest(unittest.TestCase):
         self.assertEqual(argv[:3], ["/bin/codex", "exec", "resume"])
         self.assertEqual(argv[-2:], ["--last", "write a.txt"])
 
+    def test_exec_command_attaches_task_image(self) -> None:
+        argv = codex.exec_argv(["/bin/codex"], Path("/work"), "do it", ("spectra.png",))
+        index = argv.index("--image")
+        self.assertEqual(argv[index:index + 3], ["--image", "/work/spectra.png", "-C"])
+
     def test_prompt_names_the_answer_files(self) -> None:
         space = Workspace(Path("/work"), None, ("answer.json",))
         self.assertIn("answer.json", codex.first_prompt(space))
