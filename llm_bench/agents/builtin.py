@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from llm_bench.agents.base import MAX_REPLY_TOKENS, PROMPT_MARGIN_TOKENS, Limits, Progress, RunStats, outputs_note
+from llm_bench.agents.base import DEFAULT_RESERVE, MAX_REPLY_TOKENS, PROMPT_MARGIN_TOKENS, Limits, Progress, RunStats, outputs_note
 from llm_bench.models import AgentDef, ModelDef, count_tokens
 from llm_bench.sandbox import CUT_MARK, Workspace, run_bash
 
@@ -416,6 +416,9 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
 
 class BuiltinAgent:
     """The agent of the harness."""
+
+    reserve = DEFAULT_RESERVE
+    preflight_need = "the model must answer with a tool call"
 
     def __init__(self, definition: AgentDef) -> None:
         self.name = definition.name
