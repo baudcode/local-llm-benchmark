@@ -145,6 +145,7 @@ Needed = agent overhead + instruction + context files + 4,000 work reserve + 8,1
 
 - The tokenizer of the endpoint counts the tokens (llama.cpp route `/tokenize`). If the endpoint has no tokenizer, the command estimates 3 characters for each token and says so.
 - The agent overhead is the input that the agent sends before the task. For `builtin`, the tokenizer counts it. For `codex`, the command measures it with one short Codex request.
+- The reserves are those of `builtin` and `codex`. `oneshot` runs no commands and gives one short reply, so it reserves 0 for work, 2,048 for the reply and 256 as margin.
 
 The command writes the Markdown table `runs/<model>/CONTEXT.md` (`CONTEXT-<agent>.md` for an agent that is not `builtin`).
 
@@ -266,6 +267,7 @@ Values of `stop=`:
 | `time_limit` | `--max-minutes` was reached | all |
 | `max_steps` | `--max-steps` was reached | `builtin` |
 | `no_tool_calls` | Three replies in a row had no tool call | `builtin` |
+| `missing_outputs` | The one reply did not write all answer files | `oneshot` |
 | `api_error` | The endpoint returned errors, or gave no reply | all |
 | `agent_error` | The agent program stopped with an error | `codex` |
 
@@ -359,10 +361,10 @@ Keys of `[agents.<name>]`:
 
 | Key | Necessary | Default | Description |
 |---|---|---|---|
-| `kind` | no | the table name | `builtin` or `codex` |
+| `kind` | no | the table name | `builtin`, `codex` or `oneshot` |
 | `command` | no | `codex` on `PATH` | Path of the Codex program; `~` is permitted. Only for the kind `codex` |
 
-The agents `builtin` and `codex` exist without a table. Set `command` to the Codex program itself: a wrapper on `PATH` can add tools and thus change the agent.
+The agents `builtin`, `codex` and `oneshot` exist without a table. Set `command` to the Codex program itself: a wrapper on `PATH` can add tools and thus change the agent.
 
 The table name of a model is also its folder name in `runs/`. To compare two reasoning levels of one model, make one table for each level, for example `[models.sol-low]` and `[models.sol-high]` with the same `model_id`. Each result record stores the `reasoning_effort` of its run. A key that the format does not have is an error, so a typing mistake cannot go through silently.
 
@@ -503,6 +505,9 @@ An already running llama.cpp server can be registered at its LAN URL or at `http
 |---|---|---|---|
 | `builtin` | `llm_bench/agents/builtin.py`: tools `bash`, `write_file`, `edit_file`, `finish` | Responses (`/responses`) or Chat Completions (`/chat/completions`) | replies and time |
 | `codex` | Codex CLI, `codex exec` | Responses (`/responses`) | time |
+| `oneshot` | `llm_bench/agents/oneshot.py`: no tools, one request | Chat Completions (`/chat/completions`) | one reply |
+
+`oneshot` is for models that cannot make tool calls. Its one request holds `INSTRUCTION.md` and the text files of the work folder (each file up to 20,000 characters, all files together cut to fit the context). The model must write each file as a `FILE: <path>` line followed by a fenced block with the complete content. When the reply has no `FILE:` line and the task has one answer file, the last fenced block is that file. The agent cannot run commands, so use it only for tasks that need no commands, for example `zz-trial-b-overfit`, `onnx-export-resnet` and `onnx-export-vit`. It reserves 0 tokens for work, 2,048 for its one reply (its `max_tokens`) and 256 as margin, so it fits small contexts. Its preflight needs only a text reply. Compare `oneshot` results only with other `oneshot` results.
 
 ### Controller setup
 

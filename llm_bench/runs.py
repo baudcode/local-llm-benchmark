@@ -74,7 +74,7 @@ def preflight(tasks: list[Task], model: ModelDef, agent: Agent, log: RunLog, *, 
         log.problem(problem)
         return [problem]
     log.info("endpoint", model.base_url)
-    log.info("agent check", f"one request with the agent {agent.name}; the model must answer with a tool call")
+    log.info("agent check", f"one request with the agent {agent.name}; {agent.preflight_need}")
     start = time.time()
     problems = agent.preflight(model, Workspace(probe.resolve(), sandbox=sandbox))
     if not problems:

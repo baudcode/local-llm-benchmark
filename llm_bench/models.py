@@ -13,7 +13,7 @@ from pathlib import Path
 
 from llm_bench import paths
 
-AGENT_KINDS = ("builtin", "codex")
+AGENT_KINDS = ("builtin", "codex", "oneshot")
 MODEL_KEYS = {"base_url", "model_id", "api_key_env", "context_tokens", "agent", "reasoning_effort", "codex_login", "llama", "api"}
 AGENT_KEYS = {"kind", "command"}
 LAUNCH_KEYS = {"remote", "model_path", "hf_repo", "args", "startup_timeout_s"}
@@ -352,7 +352,7 @@ def parse_definitions(text: str, directory: Path = paths.ROOT, hardware: dict[st
         allow_unconfigured_remotes: Allow listing catalog models before their hosts are configured.
 
     Returns:
-        The definitions. The agents ``builtin`` and ``codex`` exist without a table.
+        The definitions. The agents ``builtin``, ``codex`` and ``oneshot`` exist without a table.
 
     Raises:
         DefinitionError: A table has an unknown key, or a necessary value is absent.

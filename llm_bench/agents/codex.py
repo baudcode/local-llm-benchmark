@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
-from llm_bench.agents.base import Limits, Progress, RunStats, Silent, outputs_note
+from llm_bench.agents.base import DEFAULT_RESERVE, Limits, Progress, RunStats, Silent, outputs_note
 from llm_bench.models import AgentDef, DefinitionError, ModelDef, server_context
 from llm_bench.sandbox import Workspace, sandbox_command, sandbox_env, stop_group
 
@@ -268,6 +268,8 @@ class CodexAgent:
     """Codex CLI as the agent."""
 
     supports_images = True
+    reserve = DEFAULT_RESERVE
+    preflight_need = "the model must answer with a tool call"
 
     def __init__(self, definition: AgentDef) -> None:
         self.name = definition.name

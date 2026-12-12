@@ -18,7 +18,7 @@ from llm_bench.experiments import DEFAULT_MAX_MINUTES, DEFAULT_MAX_STEPS, DEFAUL
 from llm_bench.leaderboard import publish
 from llm_bench.llama import llama_endpoint
 from llm_bench.login_proxy import with_endpoint
-from llm_bench.models import DefinitionError, Definitions, ModelDef, check_model_alias, check_setup_name, load_definitions, responses_model, save_responses_model
+from llm_bench.models import AGENT_KINDS, DefinitionError, Definitions, ModelDef, check_model_alias, check_setup_name, load_definitions, responses_model, save_responses_model
 from llm_bench.report import report
 from llm_bench.runlog import RunLog
 from llm_bench.runs import run_batch
@@ -42,7 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
     setup.add_argument("--model-id", help="Model ID served by the endpoint. Defaults to the alias.")
     setup.add_argument("--context-tokens", type=int, default=DEFAULT_ENDPOINT_CONTEXT, help=f"Model context window. Default: {DEFAULT_ENDPOINT_CONTEXT}.")
     setup.add_argument("--api-key-env", default="", help="Name of the environment variable holding the API key.")
-    setup.add_argument("--agent", choices=("builtin", "codex"), default="codex", help="Default agent for this model (default: codex).")
+    setup.add_argument("--agent", choices=AGENT_KINDS, default="codex", help="Default agent for this model (default: codex).")
     sub.add_parser("check", help="Prove a task: the start state fails and the oracle passes.").add_argument("task")
     for name, text in (("prepare", "Copy the start files of a task to a work folder."), ("grade", "Grade a finished work folder.")):
         cmd = sub.add_parser(name, help=text)

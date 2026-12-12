@@ -9,6 +9,7 @@ from llm_bench.sandbox import Workspace
 
 MAX_REPLY_TOKENS = 8192
 PROMPT_MARGIN_TOKENS = 2500
+WORK_RESERVE_TOKENS = 4000
 
 
 @dataclass
@@ -30,6 +31,27 @@ class RunStats:
     prefill_ms: float = 0.0
     decode_tokens: float = 0.0
     decode_ms: float = 0.0
+
+
+@dataclass(frozen=True)
+class Reserve:
+    """Context that an agent keeps free beside the task text, in tokens."""
+
+    reply: int = MAX_REPLY_TOKENS
+    work: int = WORK_RESERVE_TOKENS
+    margin: int = PROMPT_MARGIN_TOKENS
+
+    @property
+    def total(self) -> int:
+        """Return the sum of the three parts."""
+        return self.reply + self.work + self.margin
+
+    def formula(self) -> str:
+        """Return the reserve part of the context formula."""
+        return f"{self.work:,} work reserve + {self.reply:,} for one reply + {self.margin:,} margin"
+
+
+DEFAULT_RESERVE = Reserve()
 
 
 @dataclass(frozen=True)
@@ -71,6 +93,8 @@ class Agent(Protocol):
     """An agent program that does a task in a sandboxed work folder."""
 
     name: str
+    reserve: Reserve
+    preflight_need: str
 
     def version(self) -> str:
         """Return the version that the result records show."""
