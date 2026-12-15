@@ -1,0 +1,6 @@
+topic = "assembly"
+title = "ARM Thumb-1 Align an unsigned divisor without overflow"
+human_minutes = 15
+grade_timeout_s = 150
+outputs = []
+context_files = ["div.S"]

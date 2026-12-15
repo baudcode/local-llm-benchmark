@@ -1,0 +1,6 @@
+topic = "assembly"
+title = "ARM Thumb-1 Handle unsigned division special cases"
+human_minutes = 10
+grade_timeout_s = 150
+outputs = []
+context_files = ["div.S"]

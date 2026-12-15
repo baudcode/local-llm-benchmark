@@ -8,6 +8,8 @@ Local LLM Benchmarks compares coding models and agents on real programming tasks
 
 The suite includes 22 published tasks. Each task below links to the instructions the agent receives.
 
+The experimental [Cortex-M0+ division benchmarks](tasks/arm-thumb-udivmod/README.md) cover three independent stages. They report partial credit and modeled cycles and require Clang with ARM support, ld.lld and uv.
+
 | Area | Tasks |
 |---|---|
 | SQL | [Query COCO images and bounding boxes with DuckDB](tasks/duckdb-coco-query/instruction.md) |

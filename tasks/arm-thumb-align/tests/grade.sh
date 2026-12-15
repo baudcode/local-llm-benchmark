@@ -1,0 +1,1 @@
+../../arm-thumb-udivmod/tests/grade.sh
