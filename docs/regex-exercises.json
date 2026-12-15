@@ -1,0 +1,269 @@
+{
+  "bre": [
+    {
+      "id": "simple-padded",
+      "input": "Fetching 183 files:  12%|█▏        | 22/183 [00:30<03:40,  1.37s/it]",
+      "expected": "Fetching 183 files:  12%|█▏        | 22/183 [00:30<03:40,  1.37s/it]"
+    },
+    {
+      "id": "compact",
+      "input": "Fetching 183 files:  95%|#########5|174/183 [04:01<00:12,  1.37s/it]",
+      "expected": "Fetching 183 files:  95%|#########5|174/183 [04:01<00:12,  1.37s/it]"
+    },
+    {
+      "id": "complete",
+      "input": "Fetching 183 files: 100%|##########|183/183 [03:01, 1.01it/s]",
+      "expected": "Fetching 183 files: 100%|##########|183/183 [03:01, 1.01it/s]"
+    },
+    {
+      "id": "unknown",
+      "input": "Fetching 183 files:   0%|          |0/183 [00:00<?, ?it/s]",
+      "expected": "Fetching 183 files:   0%|          |0/183 [00:00<?, ?it/s]"
+    },
+    {
+      "id": "hour",
+      "input": "Fetching 183 files:  12%|#2        |22/183 [01:02:03<07:12:34,  2.68s/it]",
+      "expected": "Fetching 183 files:  12%|#2        |22/183 [01:02:03<07:12:34,  2.68s/it]"
+    },
+    {
+      "id": "noise-after-close",
+      "input": "Fetching 183 files:  95%|#########5|174/183 [04:01<00:12,  1.37s/it]   [worker 2]",
+      "expected": "Fetching 183 files:  95%|#########5|174/183 [04:01<00:12,  1.37s/it]"
+    },
+    {
+      "id": "timestamp",
+      "input": "17:05:12 - Fetching 183 files:  95%|#########5|174/183 [04:01<00:12,  1.37s/it]",
+      "expected": "Fetching 183 files:  95%|#########5|174/183 [04:01<00:12,  1.37s/it]"
+    }
+  ],
+  "ere": [
+    {
+      "id": "compact",
+      "input": "Fetching 183 files:  95%|#########5|174/183 [04:01<00:12,  1.37s/it]",
+      "expected": true
+    },
+    {
+      "id": "complete",
+      "input": "Fetching 183 files: 100%|##########|183/183 [03:01, 1.01it/s]",
+      "expected": true
+    },
+    {
+      "id": "unknown",
+      "input": "Fetching 183 files:   0%|          |0/183 [00:00<?, ?it/s]",
+      "expected": true
+    },
+    {
+      "id": "hour",
+      "input": "Fetching 183 files:  12%|#2        |22/183 [01:02:03<07:12:34,  2.68s/it]",
+      "expected": true
+    },
+    {
+      "id": "wrong-count",
+      "input": "Fetching 42 files:  57%|#####5    |24/42 [00:10<00:07,  2.40it/s]",
+      "expected": true
+    },
+    {
+      "id": "simple-padded",
+      "input": "Fetching 183 files:  12%|█▏        | 22/183 [00:30<03:40,  1.37s/it]",
+      "expected": true
+    },
+    {
+      "id": "noise-after-close",
+      "input": "Fetching 183 files:  95%|#########5|174/183 [04:01<00:12,  1.37s/it]   [worker 2]",
+      "expected": false
+    },
+    {
+      "id": "unterminated-only",
+      "input": "Fetching 183 files:  12%|#2        |22/183 [00:30<",
+      "expected": false
+    },
+    {
+      "id": "missing-pipe",
+      "input": "Fetching 183 files: 95%#######200/183 [04:01<00:12,  1.37s/it]",
+      "expected": false
+    },
+    {
+      "id": "zero-files",
+      "input": "Fetching 0 files: 100%|##########|0/0 [00:00<?, ?it/s]",
+      "expected": false
+    },
+    {
+      "id": "directory",
+      "input": "Fetching /some/dir files: 100%|##########|10/10 [00:01<00:00, 10.00it/s]",
+      "expected": false
+    },
+    {
+      "id": "prefixed-warning",
+      "input": "WARNING:root:deprecated Fetching 183 files: 50%|#####     |91/183 [02:00<02:00,  1.00s/it]",
+      "expected": false
+    },
+    {
+      "id": "over-100",
+      "input": "Fetching 183 files: 101%|##########|183/183 [03:01, 1.01it/s]",
+      "expected": false
+    }
+  ],
+  "captures": [
+    {
+      "id": "compact",
+      "input": "Fetching 183 files:  95%|#########5|174/183 [04:01<00:12,  1.37s/it]",
+      "expected": {
+        "percent": "95",
+        "current": "174",
+        "total": "183",
+        "elapsed": "04:01",
+        "eta": "00:12",
+        "rate": "1.37",
+        "unit": "s/it"
+      }
+    },
+    {
+      "id": "complete",
+      "input": "Fetching 183 files: 100%|##########|183/183 [03:01, 1.01it/s]",
+      "expected": {
+        "percent": "100",
+        "current": "183",
+        "total": "183",
+        "elapsed": "03:01",
+        "eta": null,
+        "rate": "1.01",
+        "unit": "it/s"
+      }
+    },
+    {
+      "id": "unknown",
+      "input": "Fetching 183 files:   0%|          |0/183 [00:00<?, ?it/s]",
+      "expected": {
+        "percent": "0",
+        "current": "0",
+        "total": "183",
+        "elapsed": "00:00",
+        "eta": "?",
+        "rate": "?",
+        "unit": "it/s"
+      }
+    },
+    {
+      "id": "hour",
+      "input": "Fetching 183 files:  12%|#2        |22/183 [01:02:03<07:12:34,  2.68s/it]",
+      "expected": {
+        "percent": "12",
+        "current": "22",
+        "total": "183",
+        "elapsed": "01:02:03",
+        "eta": "07:12:34",
+        "rate": "2.68",
+        "unit": "s/it"
+      }
+    },
+    {
+      "id": "simple-padded",
+      "input": "Fetching 183 files:  12%|█▏        | 22/183 [00:30<03:40,  1.37s/it]",
+      "expected": {
+        "percent": "12",
+        "current": "22",
+        "total": "183",
+        "elapsed": "00:30",
+        "eta": "03:40",
+        "rate": "1.37",
+        "unit": "s/it"
+      }
+    },
+    {
+      "id": "wrong-denominator",
+      "input": "Fetching 183 files:  95%|#########5|174/182 [04:01<00:12,  1.37s/it]",
+      "expected": null
+    },
+    {
+      "id": "invalid-timing",
+      "input": "Fetching 183 files:  50%|#####     |91/183 [ab:cd<ef:gh,  1.50s/it]",
+      "expected": null
+    }
+  ],
+  "raw": [
+    {
+      "id": "simple-padded",
+      "input": "Downloading model weights...\nFetching 183 files:  12%|█▏        | 22/183 [00:30<03:40,  1.37s/it]\nProcessing complete.",
+      "expected": [
+        "Fetching 183 files:  12%|█▏        | 22/183 [00:30<03:40,  1.37s/it]"
+      ]
+    },
+    {
+      "id": "compact",
+      "input": "Fetching 183 files:  95%|#########5|174/183 [04:01<00:12,  1.37s/it]",
+      "expected": [
+        "Fetching 183 files:  95%|#########5|174/183 [04:01<00:12,  1.37s/it]"
+      ]
+    },
+    {
+      "id": "restart",
+      "input": "Fetching 183 files:  95%|#########5|174/183 [04:01<00:12,  1.37s/it]\rFetching 183 files:  12%|#2        |22/183 [00:30<03:45,  1.39s/it]",
+      "expected": [
+        "Fetching 183 files:  95%|#########5|174/183 [04:01<00:12,  1.37s/it]",
+        "Fetching 183 files:  12%|#2        |22/183 [00:30<03:45,  1.39s/it]"
+      ]
+    },
+    {
+      "id": "partial",
+      "input": "Fetching 183 files:  12%|#2        |22/183 [00:30<03:45,  1.39s/it]\rFetching 183 files:  13%|#3        |23/183 [00:31<03:44,  1.38s/it",
+      "expected": [
+        "Fetching 183 files:  12%|#2        |22/183 [00:30<03:45,  1.39s/it]"
+      ]
+    },
+    {
+      "id": "wrong-count",
+      "input": "Fetching 42 files:  57%|#####5    |24/42 [00:10<00:07,  2.40it/s]",
+      "expected": []
+    },
+    {
+      "id": "complete",
+      "input": "Fetching 183 files: 100%|##########|183/183 [03:01, 1.01it/s]",
+      "expected": [
+        "Fetching 183 files: 100%|##########|183/183 [03:01, 1.01it/s]"
+      ]
+    },
+    {
+      "id": "unknown",
+      "input": "Fetching 183 files:   0%|          |0/183 [00:00<?, ?it/s]",
+      "expected": [
+        "Fetching 183 files:   0%|          |0/183 [00:00<?, ?it/s]"
+      ]
+    },
+    {
+      "id": "hour",
+      "input": "Fetching 183 files:  12%|#2        |22/183 [01:02:03<07:12:34,  2.68s/it]",
+      "expected": [
+        "Fetching 183 files:  12%|#2        |22/183 [01:02:03<07:12:34,  2.68s/it]"
+      ]
+    },
+    {
+      "id": "mixed",
+      "input": "Fetching 183 files:  12%|#2        |22/183 [00:30<03:45,  1.39s/it]\r\nWARNING: something [unexpected] happened\rFetching 42 files:  57%|#####5    |24/42 [00:10<00:07,  2.40it/s]",
+      "expected": [
+        "Fetching 183 files:  12%|#2        |22/183 [00:30<03:45,  1.39s/it]"
+      ]
+    },
+    {
+      "id": "only-unrelated-totals",
+      "input": "Total parameters: 7,421,833,216\nTotal layers: 80\nTotal shards: 12\nLoading complete in 4.21s",
+      "expected": []
+    },
+    {
+      "id": "unterminated-only",
+      "input": "Fetching 183 files:  12%|#2        |22/183 [00:30<",
+      "expected": []
+    },
+    {
+      "id": "no-join",
+      "input": "Fetching 183 files:  12%|#2        |22/183 [00:30<\rwarning [missing file]\n",
+      "expected": []
+    },
+    {
+      "id": "noise-after-close",
+      "input": "Fetching 183 files:  95%|#########5|174/183 [04:01<00:12,  1.37s/it]   [worker 2]",
+      "expected": [
+        "Fetching 183 files:  95%|#########5|174/183 [04:01<00:12,  1.37s/it]"
+      ]
+    }
+  ]
+}
