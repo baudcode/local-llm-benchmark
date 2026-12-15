@@ -1,0 +1,6 @@
+topic = "regex"
+title = "Monitor latest complete file fetch"
+human_minutes = 20
+grade_timeout_s = 50
+outputs = ["monitor.py"]
+context_files = ["monitor.py"]
