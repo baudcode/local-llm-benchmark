@@ -1,0 +1,6 @@
+topic = "assembly"
+title = "ARM Thumb-1 Complete the unsigned division loop"
+human_minutes = 20
+grade_timeout_s = 150
+outputs = []
+context_files = ["div.S"]
