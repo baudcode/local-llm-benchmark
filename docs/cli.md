@@ -137,7 +137,7 @@ llm-bench context --endpoint <url> --model-id <served-id> --context-tokens N
 
 `context` accepts the same one-off endpoint options as [`run`](#run).
 
-Measures the context that each task needs with this model and this agent:
+Measures the context that each task needs with this model and this agent. The formula below uses the default reply limit. If the profile sets `max_reply_tokens`, the calculation uses that value.
 
 ```
 Needed = agent overhead + instruction + context files + 4,000 work reserve + 8,192 for one reply + 2,500 margin
@@ -352,6 +352,7 @@ Keys of `[models.<name>]`:
 | `model_id` | no | the table name | Model name that the endpoint gets |
 | `api_key_env` | no | none | Environment variable that holds the API key. It is sent as a Bearer token |
 | `context_tokens` | no | catalog default for managed models, otherwise ask the server | Sets the context for managed llama.cpp or declares the size of an external endpoint |
+| `max_reply_tokens` | no | 8192 | Positive integer limiting each reply from the built-in agent. The harness reserves this many tokens when checking available context. The [Verilog CORDIC configuration](../config/verilog-cordic.toml) uses 32768. |
 | `agent` | no | `builtin` | Agent that `run` and `context` use without `--agent` |
 | `reasoning_effort` | no | the default of the model | Reasoning level, for example `low` or `high`. `codex` gets it as `model_reasoning_effort`; `builtin` sends it as `reasoning_effort` in each request. The permitted values are those of the model |
 

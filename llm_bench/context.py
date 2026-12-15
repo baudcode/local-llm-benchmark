@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from llm_bench import paths
-from llm_bench.agents.base import MAX_REPLY_TOKENS, PROMPT_MARGIN_TOKENS, Agent
-from llm_bench.models import ModelDef, count_tokens, server_context
+from llm_bench.agents.base import PROMPT_MARGIN_TOKENS, Agent
+from llm_bench.models import DEFAULT_REPLY_TOKENS, ModelDef, count_tokens, server_context
 from llm_bench.tasks import Task, load_task, task_ids
 from llm_bench.term import Column, Painter, bar, flow, render_table, visible_len
 
@@ -49,6 +49,7 @@ class ContextTable:
     context_tokens: int
     overhead: int
     needs: list[ContextNeed]
+    max_reply_tokens: int = DEFAULT_REPLY_TOKENS
 
     @property
     def source(self) -> str:
@@ -101,7 +102,7 @@ def context_need(task: Task, model: ModelDef, agent: Agent) -> ContextNeed:
     instruction, _ = count_tokens((task.path / "instruction.md").read_text(), model)
     files, _ = count_tokens("\n".join(read_workspace_file(task, name) for name in task.context_files), model)
     everything, _ = count_tokens(workspace_text(task), model)
-    needed = overhead + instruction + files + WORK_RESERVE_TOKENS + MAX_REPLY_TOKENS + PROMPT_MARGIN_TOKENS
+    needed = overhead + instruction + files + WORK_RESERVE_TOKENS + model.max_reply_tokens + PROMPT_MARGIN_TOKENS
     return ContextNeed(task=task.id, instruction=instruction, context_files=files, workspace_text=everything, needed=needed, exact=exact)
 
 
@@ -110,13 +111,13 @@ def measure_context(model: ModelDef, agent: Agent) -> ContextTable:
     context_tokens = server_context(model)
     overhead, _ = agent.overhead_tokens(model)
     needs = [context_need(load_task(task_id), model, agent) for task_id in task_ids("all")]
-    return ContextTable(model=model.name, agent=agent.name, agent_version=agent.version(), context_tokens=context_tokens, overhead=overhead, needs=needs)
+    return ContextTable(model=model.name, agent=agent.name, agent_version=agent.version(), context_tokens=context_tokens, overhead=overhead, needs=needs, max_reply_tokens=model.max_reply_tokens)
 
 
 def context_markdown(table: ContextTable) -> str:
     """Build the Markdown text of a context table."""
     lines = [f"# Context need of each task for `{table.model}` with the agent `{table.agent}`", "", f"Model context: {table.context_tokens:,} tokens. Token counts: {table.source}.", ""]
-    lines += [f"Needed = agent overhead + instruction + files to hold together + {WORK_RESERVE_TOKENS:,} work reserve + {MAX_REPLY_TOKENS:,} for one reply + {PROMPT_MARGIN_TOKENS:,} margin.", ""]
+    lines += [f"Needed = agent overhead + instruction + files to hold together + {WORK_RESERVE_TOKENS:,} work reserve + {table.max_reply_tokens:,} for one reply + {PROMPT_MARGIN_TOKENS:,} margin.", ""]
     lines += ["| Task | Instruction | Files to hold together | All text in the work folder | Needed | Share of context | Verdict |", "|---|---:|---:|---:|---:|---:|---|"]
     for need in table.sorted_needs():
         verdict = "fits" if need.needed <= table.context_tokens else "DOES NOT FIT"
@@ -189,7 +190,7 @@ def render_context(table: ContextTable, paint: Painter, width: int) -> str:
     fit = sum(need.needed <= table.context_tokens for need in table.needs)
     large = len(table.needs) - fit
     summary = paint(f"✔ {fit} fit", "green", "bold") + dot + paint(f"✘ {large} {'does' if large == 1 else 'do'} not fit", "red" if large else "dim", "bold")
-    formula = f"Needed = agent overhead + instruction + context files + {WORK_RESERVE_TOKENS:,} work reserve + {MAX_REPLY_TOKENS:,} for one reply + {PROMPT_MARGIN_TOKENS:,} margin"
+    formula = f"Needed = agent overhead + instruction + context files + {WORK_RESERVE_TOKENS:,} work reserve + {table.max_reply_tokens:,} for one reply + {PROMPT_MARGIN_TOKENS:,} margin"
     inner = width - len(INDENT)
     lines = ["", paint("Context need of each task", "bold"), *flow(facts, dot, inner), ""]
     body = render_table(COLUMNS, rows, paint, inner)

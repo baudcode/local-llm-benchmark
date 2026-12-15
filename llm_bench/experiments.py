@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from llm_bench import paths
-from llm_bench.models import DefinitionError, Definitions, ModelDef, load_definitions, parse_definitions
+from llm_bench.models import DEFAULT_REPLY_TOKENS, DefinitionError, Definitions, ModelDef, load_definitions, parse_definitions
 from llm_bench.tasks import task_ids
 
 DEFAULT_RUNS = 1
@@ -34,6 +34,8 @@ def batch_digest(model: ModelDef, agent_kind: str, tasks: list[str], runs: int, 
     launch = {"setup": [llama.setup.name, *llama.setup.args], "model": llama.hf_repo or llama.model_path, "args": llama.args, "context_tokens": llama.context_tokens} if llama else None
     settings = {"model_id": model.model_id, "base_url": model.base_url, "codex_login": bool(model.codex_login), "context_tokens": model.context_tokens, "llama": launch}
     settings |= {"reasoning_effort": model.reasoning_effort, "agent": agent_kind, "tasks": tasks, "runs": runs, "max_steps": max_steps, "max_minutes": float(max_minutes)}
+    if agent_kind == "builtin" and model.max_reply_tokens != DEFAULT_REPLY_TOKENS:
+        settings["max_reply_tokens"] = model.max_reply_tokens
     if agent_kind == "builtin" and model.api == "responses":
         settings["api"] = model.api
     return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()[:12]

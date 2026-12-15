@@ -7,7 +7,6 @@ from typing import Protocol
 from llm_bench.models import ModelDef
 from llm_bench.sandbox import Workspace
 
-MAX_REPLY_TOKENS = 8192
 PROMPT_MARGIN_TOKENS = 2500
 
 

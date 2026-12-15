@@ -10,6 +10,10 @@ The suite includes 22 published tasks. Each task below links to the instructions
 
 The experimental [Cortex-M0+ division benchmarks](tasks/arm-thumb-udivmod/README.md) cover three independent stages. They report partial credit and modeled cycles and require Clang with ARM support, ld.lld and uv.
 
+The experimental [Verilog CORDIC benchmark](tasks/verilog-cordic/instruction.md) grades a sine and cosine core after synthesis. It requires Yosys with ABC and Icarus Verilog (`iverilog` and `vvp`) on the controller's benchmark path. Use the same tool versions for gate count comparisons. The reference was tested with Yosys 0.69 and Icarus Verilog 13.0.
+
+Run `python3 -m llm_bench check verilog-cordic` to validate the grader. The [example configuration](config/verilog-cordic.toml) targets a local Qwen endpoint at `127.0.0.1:19095`. Run it with `python3 -m llm_bench run --config config/verilog-cordic.toml` for up to 240 replies, 32,768 tokens per reply and 25 minutes. The agent can run `python3 verify.py` in its workspace to check all 65,536 phases. The independent grader checks 512 phases after synthesis.
+
 | Area | Tasks |
 |---|---|
 | SQL | [Query COCO images and bounding boxes with DuckDB](tasks/duckdb-coco-query/instruction.md) |
