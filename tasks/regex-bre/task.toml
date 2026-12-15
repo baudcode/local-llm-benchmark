@@ -1,0 +1,6 @@
+topic = "regex"
+title = "Repair a basic grep pattern"
+human_minutes = 5
+grade_timeout_s = 50
+outputs = ["pattern.txt"]
+context_files = ["pattern.txt"]

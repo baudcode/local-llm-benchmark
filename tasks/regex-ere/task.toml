@@ -1,0 +1,6 @@
+topic = "regex"
+title = "Validate progress lines using extended grep"
+human_minutes = 8
+grade_timeout_s = 50
+outputs = ["pattern.txt"]
+context_files = ["pattern.txt"]
