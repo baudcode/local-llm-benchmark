@@ -4,6 +4,7 @@ The agent has the tools ``bash``, ``write_file``, ``edit_file`` and ``finish``,
 and it works in one folder. Shell commands run in the harness sandbox.
 """
 
+import base64
 import json
 import math
 import re
@@ -188,8 +189,16 @@ def drop_oldest(messages: list[dict[str, object]], budget: int) -> None:
         messages.pop(2)
         while len(messages) > 8 and messages[2].get("role") != "assistant":
             messages.pop(2)
-        if not str(messages[1]["content"]).endswith(REMOVED_NOTE):
-            messages[1]["content"] = str(messages[1]["content"]) + REMOVED_NOTE
+        content = messages[1]["content"]
+        note = REMOVED_NOTE
+        if isinstance(content, str):
+            if not content.endswith(note):
+                messages[1]["content"] = content + note
+        elif isinstance(content, list):
+            # Append the note as a text part if not already present.
+            texts = [p.get("text", "") for p in content if p.get("type") == "text"]
+            if not any(t.endswith(note) for t in texts):
+                content.append({"type": "text", "text": note})
 
 
 def fit_history(messages: list[dict[str, object]], budget: int) -> None:
@@ -231,8 +240,24 @@ def responses(model: ModelDef, messages: list[dict[str, object]], tools: list[di
         if role == "tool":
             items.append({"type": "function_call_output", "call_id": message["tool_call_id"], "output": message["content"]})
             continue
-        if message["content"] or role != "assistant":
-            items.append({"role": role, "content": message["content"]})
+        content = message.get("content")
+        if isinstance(content, list):
+            # Multimodal content: build a list of input items for the Responses API.
+            parts = []
+            for part in content:
+                if part.get("type") == "text":
+                    parts.append({"type": "input_text", "text": part["text"]})
+                elif part.get("type") == "image_url":
+                    # Chat Completions uses {"image_url": {"url": "..."}}, but the
+                    # Responses API expects {"image_url": "..."} as a plain string.
+                    url_obj = part.get("image_url", {})
+                    url = url_obj.get("url", "") if isinstance(url_obj, dict) else url_obj
+                    if url.startswith("data:"):
+                        parts.append({"type": "input_image", "image_url": url})
+            if parts:
+                items.append({"role": role, "content": parts})
+        elif content or role != "assistant":
+            items.append({"role": role, "content": content})
         for call in message.get("tool_calls", []):
             items.append({"type": "function_call", "call_id": call["id"], **call["function"]})
     body = {
@@ -341,9 +366,22 @@ def handle_reply(message: dict[str, object], messages: list[dict[str, object]], 
 def add_user_text(messages: list[dict[str, object]], text: str) -> None:
     """Add a user message, or extend the last message when it is a user message."""
     if messages[-1].get("role") == "user":
-        messages[-1]["content"] = f"{messages[-1]['content']}\n{text}"
+        content = messages[-1]["content"]
+        if isinstance(content, str):
+            messages[-1]["content"] = f"{content}\n{text}"
+        elif isinstance(content, list):
+            content.append({"type": "text", "text": text})
     else:
         messages.append({"role": "user", "content": text})
+
+
+def _encode_image(path: Path) -> str:
+    """Read an image file and return a data URL."""
+    data = path.read_bytes()
+    suffix = path.suffix.lower()
+    mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+            ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp"}.get(suffix, "image/png")
+    return f"data:{mime};base64,{base64.b64encode(data).decode()}"
 
 
 def budget_warning(space: Workspace, replies_left: int) -> str:
@@ -369,9 +407,23 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
     prompt_target = limits.context_tokens - model.max_reply_tokens - PROMPT_MARGIN_TOKENS
     stats = RunStats()
     start = time.time()
+    # Build the initial user message, including images when available.
+    user_text = f"Work folder: {space.workdir}\nStart with: cat INSTRUCTION.md" + outputs_note(space)
+    if space.images:
+        image_parts = [{"type": "text", "text": user_text}]
+        for name in space.images:
+            image_path = space.workdir / name
+            if image_path.is_file():
+                image_parts.append({
+                    "type": "image_url",
+                    "image_url": {"url": _encode_image(image_path)},
+                })
+        initial_user: dict[str, object] = {"role": "user", "content": image_parts}
+    else:
+        initial_user = {"role": "user", "content": user_text}
     messages: list[dict[str, object]] = [
         {"role": "system", "content": SYSTEM_PROMPT + (ENV_NOTE if space.env_dir else "")},
-        {"role": "user", "content": f"Work folder: {space.workdir}\nStart with: cat INSTRUCTION.md" + outputs_note(space)},
+        initial_user,
     ]
     if space.shopping is not None:
         messages = [
@@ -437,6 +489,8 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
 
 class BuiltinAgent:
     """The agent of the harness."""
+
+    supports_images = True
 
     def __init__(self, definition: AgentDef) -> None:
         self.name = definition.name
