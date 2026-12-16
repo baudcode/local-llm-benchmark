@@ -1,0 +1,6 @@
+topic = "shopping"
+title = "Find the cheapest trustworthy 16 GB graphics card"
+human_minutes = 5
+grade_timeout_s = 10
+outputs = ["answer.json"]
+context_files = ["answer.json"]

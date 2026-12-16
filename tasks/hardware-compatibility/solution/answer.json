@@ -1,0 +1,26 @@
+{
+  "history": [
+    {
+      "offer": {
+        "url": "https://store.test/item/k7-06",
+        "evidence_urls": [
+          "https://kern.test/k7/oem",
+          "https://kern.test/k7/chipset",
+          "https://kern.test/k7/firmware",
+          "https://kern.test/k7/fit"
+        ],
+        "total_cents": 27500,
+        "dimm_type": "RDIMM",
+        "installed_firmware": "v1.2"
+      },
+      "visited": [
+        "https://store.test/item/k7-06",
+        "https://kern.test/k7/oem",
+        "https://kern.test/k7/chipset",
+        "https://kern.test/k7/firmware",
+        "https://kern.test/k7/fit"
+      ],
+      "searches": 1
+    }
+  ]
+}

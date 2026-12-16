@@ -1,0 +1,22 @@
+{
+  "history": [
+    {
+      "offer": {
+        "url": "https://store.test/item/WS-200",
+        "evidence_urls": [
+          "https://lab.test/WS-200/software",
+          "https://lab.test/WS-200/thermal"
+        ],
+        "total_cents": 224800,
+        "runtime": "KernRT",
+        "tok_s": 68
+      },
+      "visited": [
+        "https://store.test/item/WS-200",
+        "https://lab.test/WS-200/software",
+        "https://lab.test/WS-200/thermal"
+      ],
+      "searches": 1
+    }
+  ]
+}

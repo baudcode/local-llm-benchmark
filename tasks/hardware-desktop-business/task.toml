@@ -1,0 +1,6 @@
+topic = "shopping"
+title = "Company Invoice Tower"
+human_minutes = 20
+grade_timeout_s = 10
+outputs = ["answer.json"]
+context_files = ["answer.json"]

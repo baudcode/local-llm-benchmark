@@ -14,7 +14,8 @@ from pathlib import Path
 from llm_bench import paths
 
 AGENT_KINDS = ("builtin", "codex")
-MODEL_KEYS = {"base_url", "model_id", "api_key_env", "context_tokens", "agent", "reasoning_effort", "codex_login", "llama", "api"}
+DEFAULT_REPLY_TOKENS = 8192
+MODEL_KEYS = {"base_url", "max_reply_tokens", "model_id", "api_key_env", "context_tokens", "agent", "reasoning_effort", "codex_login", "llama", "api"}
 AGENT_KEYS = {"kind", "command"}
 LAUNCH_KEYS = {"remote", "model_path", "hf_repo", "args", "startup_timeout_s"}
 CONTEXT_FLAGS = {"-c", "--ctx-size"}
@@ -110,6 +111,7 @@ class ModelDef:
     llama: LlamaLaunch | None = None
     remote_session: str = ""
     api: str = "chat_completions"
+    max_reply_tokens: int = DEFAULT_REPLY_TOKENS
 
     def headers(self) -> dict[str, str]:
         """Return the request headers, with the API key when the definition names one."""
@@ -339,6 +341,7 @@ def _model(name: str, table: dict[str, object], agents: dict[str, AgentDef], lau
         codex_login=str(Path(login).expanduser()) if login else "",
         llama=launch,
         api=api,
+        max_reply_tokens=_positive_int(f"model {name}: max_reply_tokens", table.get("max_reply_tokens", DEFAULT_REPLY_TOKENS)),
     )
 
 

@@ -1,0 +1,1 @@
+Fetching (?P<total>\d+) files:\s+(?P<percent>\d{1,3})%\|[^|]*\| *(?P<current>\d+)/(?P=total) \[\s*(?P<elapsed>\d+(?::\d+){1,2})(?:<(?P<eta>\d+(?::\d+){1,2}|\?))?,\s+(?P<rate>\d+(?:\.\d+)?|\?)(?P<unit>it/s|s/it)\]

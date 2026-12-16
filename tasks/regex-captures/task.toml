@@ -1,0 +1,6 @@
+topic = "regex"
+title = "Capture progress fields in Python"
+human_minutes = 12
+grade_timeout_s = 50
+outputs = ["pattern.txt"]
+context_files = ["pattern.txt"]

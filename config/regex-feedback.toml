@@ -1,0 +1,13 @@
+[run]
+tasks = "regex-bre,regex-ere,regex-captures,regex-raw,regex-monitor"
+runs = 3
+max_minutes = 5
+max_steps = 40
+
+[models.regex-feedback]
+base_url = "http://127.0.0.1:19095/v1"
+model_id = "qwen4-35b-a3b-exl3-6.08-bf16"
+context_tokens = 262144
+api = "chat_completions"
+agent = "builtin"
+reasoning_effort = "off"
