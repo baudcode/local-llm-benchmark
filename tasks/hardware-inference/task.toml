@@ -1,0 +1,6 @@
+topic = "shopping"
+title = "Inference Bundle for Kern-12B Q4 Workstation"
+human_minutes = 30
+grade_timeout_s = 10
+outputs = ["answer.json"]
+context_files = ["answer.json"]

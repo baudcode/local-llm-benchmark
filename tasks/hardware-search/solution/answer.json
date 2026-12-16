@@ -1,0 +1,19 @@
+{
+  "history": [
+    {
+      "offer": {
+        "url": "https://store.test/item/k7m2p",
+        "seller_url": "https://store.test/seller/k7m2p",
+        "price_cents": 20300,
+        "shipping_cents": 600,
+        "total_cents": 20900,
+        "vram_gb": 16
+      },
+      "visited": [
+        "https://store.test/item/k7m2p",
+        "https://store.test/seller/k7m2p"
+      ],
+      "searches": 1
+    }
+  ]
+}

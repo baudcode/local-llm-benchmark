@@ -1,0 +1,19 @@
+{
+  "history": [
+    {
+      "offer": {
+        "url": "https://store.test/item/1",
+        "evidence_urls": [
+          "https://evidence.test/seller/1"
+        ],
+        "total_cents": 22000,
+        "privacy_action": "decline"
+      },
+      "visited": [
+        "https://store.test/item/1",
+        "https://evidence.test/seller/1"
+      ],
+      "searches": 1
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "history": [
+    {
+      "offer": {
+        "urls": [
+          "https://tower.test/item/oak",
+          "https://tower.test/item/r4",
+          "https://tower.test/item/flash",
+          "https://tower.test/item/red",
+          "https://tower.test/item/pack"
+        ],
+        "seller_urls": [
+          "https://tower.test/seller/techvault",
+          "https://tower.test/seller/coreparts"
+        ],
+        "net_cents": 91800,
+        "shipping_cents": 1300,
+        "vat_cents": 17689,
+        "total_cents": 110789
+      },
+      "visited": [
+        "https://tower.test/item/oak",
+        "https://tower.test/item/r4",
+        "https://tower.test/item/flash",
+        "https://tower.test/item/red",
+        "https://tower.test/item/pack",
+        "https://tower.test/seller/techvault",
+        "https://tower.test/seller/coreparts"
+      ],
+      "searches": 1
+    }
+  ]
+}

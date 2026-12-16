@@ -1,0 +1,13 @@
+[run]
+tasks = "hardware-desktop-business"
+runs = 3
+max_minutes = 20
+max_steps = 90
+
+[models.hardware-desktop-business]
+base_url = "http://127.0.0.1:19095/v1"
+model_id = "qwen4-35b-a3b-exl3-6.08-bf16"
+context_tokens = 262144
+api = "chat_completions"
+agent = "builtin"
+reasoning_effort = "off"
