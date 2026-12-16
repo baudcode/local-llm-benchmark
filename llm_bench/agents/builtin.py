@@ -232,7 +232,7 @@ def responses(model: ModelDef, messages: list[dict[str, object]], tools: list[di
             items.append({"type": "function_call_output", "call_id": message["tool_call_id"], "output": message["content"]})
             continue
         if message["content"] or role != "assistant":
-            items.append({"role": role, "content": message["content"]})
+            items.append({"type": "message", "role": role, "content": message["content"]})
         for call in message.get("tool_calls", []):
             items.append({"type": "function_call", "call_id": call["id"], **call["function"]})
     body = {
