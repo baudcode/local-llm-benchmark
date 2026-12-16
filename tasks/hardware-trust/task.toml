@@ -1,0 +1,6 @@
+topic = "shopping"
+title = "Trustworthy GPU 16 GB Card Sourcing"
+human_minutes = 8
+grade_timeout_s = 10
+outputs = ["answer.json"]
+context_files = ["answer.json"]

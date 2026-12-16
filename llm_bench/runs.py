@@ -135,6 +135,9 @@ def run_model(task: Task, model: ModelDef, agent: Agent, limits: Limits, log: Ru
         space = Workspace(workdir.resolve(), env_dir, task.outputs, tmp, flutter_cache, sandbox, images=task.images)
         if task.topic == "regex" and isinstance(agent, BuiltinAgent):
             space.feedback = Feedback(task.id.removeprefix("regex-"))
+        if task.topic == "shopping":
+            from llm_bench.shopping import session_for
+            space.shopping = session_for(task.id, space.workdir)
         stats = agent.run(space, model, limits, transcript, log)
     finally:
         remove(tmp)
@@ -219,6 +222,12 @@ def run_batch(tasks: list[Task], model: ModelDef, agent: Agent, max_steps: int, 
         tasks = [
             replace(task, skip_reason=f"agent {agent.name} does not support image inputs")
             if task.images and not task.skip_reason else task
+            for task in tasks
+        ]
+    if not isinstance(agent, BuiltinAgent):
+        tasks = [
+            replace(task, skip_reason="Virtual shopping requires the built-in agent")
+            if task.topic == "shopping" and not task.skip_reason else task
             for task in tasks
         ]
     runnable = [task for task in tasks if not task.skip_reason]
