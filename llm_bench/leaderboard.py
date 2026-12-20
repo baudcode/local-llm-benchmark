@@ -77,8 +77,8 @@ class Summary:
     reasoning_effort: str
     context_tokens: int
     runs: int
-    max_steps: int
-    max_minutes: float
+    max_steps: int | None
+    max_minutes: float | None
     tasks: int
     score: float
     passed_runs: int
@@ -94,6 +94,8 @@ class Summary:
     output_tps: float | None = None
     decode_tps: float | None = None
     prefill_tps: float | None = None
+    time_factor: float | None = None
+    tokens_per_minute: int = 0
 
 
 def _run_record(rec: dict[str, object]) -> RunRecord:
@@ -188,8 +190,8 @@ def _summary(experiment: Experiment, rows: list[TaskRow], runs: list[RunRecord],
         reasoning_effort=model.reasoning_effort or "default",
         context_tokens=model.context_tokens,
         runs=experiment.runs,
-        max_steps=experiment.max_steps,
-        max_minutes=experiment.max_minutes,
+        max_steps=experiment.budget.step_limit,
+        max_minutes=experiment.budget.max_minutes,
         tasks=len(rows),
         score=_score(rows),
         passed_runs=sum(row.passed for row in rows),
@@ -204,6 +206,8 @@ def _summary(experiment: Experiment, rows: list[TaskRow], runs: list[RunRecord],
         agent_overhead_tokens=max(run.overhead_tokens for run in runs),
         output_tps=_rate(sum(run.completion_tokens for run in with_output), sum(run.seconds for run in with_output)),
         decode_tps=_rate(sum(run.decode_tokens for run in valid), sum(run.decode_ms for run in valid) / 1000),
+        time_factor=experiment.budget.time_factor if experiment.budget.max_minutes is None else None,
+        tokens_per_minute=experiment.budget.token_rate,
         prefill_tps=_rate(sum(run.prefill_tokens for run in valid), sum(run.prefill_ms for run in valid) / 1000),
     )
 
@@ -231,9 +235,7 @@ def _condition_lines(experiment: Experiment, summary: Summary) -> list[str]:
     """Build the table of the run conditions."""
     model = experiment.model
     context = f"{model.context_tokens:,} tokens" if model.context_tokens else "from the server"
-    limits = f"{experiment.max_minutes:g} min"
-    if experiment.definitions.agent(model.agent).kind == "builtin":
-        limits += f" and {experiment.max_steps} replies"
+    limits = experiment.budget.describe(time_only=experiment.definitions.agent(model.agent).kind != "builtin")
     overhead = f"{summary.agent_overhead_tokens:,} tokens" if summary.agent_overhead_tokens else "not recorded"
     batch = f"`{summary.batch}`" if summary.batch else f"not recorded. {NO_BATCH_NOTE}"
     return [

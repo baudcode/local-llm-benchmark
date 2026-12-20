@@ -6,7 +6,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+REPO = Path(__file__).resolve().parent.parent
+
 from llm_bench import cli, experiments, paths
+from llm_bench.budget import Budget
 from llm_bench.models import DefinitionError
 
 MODEL = '[models.exp]\nbase_url = "http://127.0.0.1:8082/v1"\n'
@@ -31,14 +34,28 @@ class ExperimentTest(unittest.TestCase):
     def test_defaults(self) -> None:
         experiment = experiments.load_experiment(self.config(MODEL))
         self.assertEqual((experiment.name, experiment.tasks, experiment.runs), ("exp", "all", 1))
-        self.assertEqual((experiment.max_steps, experiment.max_minutes), (80, 20.0))
+        self.assertEqual(experiment.budget, Budget())
         self.assertEqual(experiment.model.base_url, "http://127.0.0.1:8082/v1")
 
     def test_run_table(self) -> None:
         text = '[run]\ndescription = "d"\ntasks = "t1,t2"\nruns = 3\nmax_steps = 40\nmax_minutes = 7.5\n' + MODEL
         experiment = experiments.load_experiment(self.config(text))
         self.assertEqual((experiment.description, experiment.tasks, experiment.runs), ("d", "t1,t2", 3))
-        self.assertEqual((experiment.max_steps, experiment.max_minutes), (40, 7.5))
+        self.assertEqual(experiment.budget, Budget(max_minutes=7.5, max_steps=40))
+
+    def test_run_table_with_task_times(self) -> None:
+        experiment = experiments.load_experiment(self.config("[run]\ntime_factor = 0.5\ntokens_per_minute = 0\n" + MODEL))
+        self.assertEqual(experiment.budget, Budget(time_factor=0.5, tokens_per_minute=0))
+        for bad in ("time_factor = 0\n", "tokens_per_minute = -1\n", "tokens_per_minute = 1.5\n", "max_minutes = 0\n"):
+            with self.subTest(bad=bad), self.assertRaises(DefinitionError):
+                experiments.load_experiment(self.config("[run]\n" + bad + MODEL))
+
+    def test_digests_of_the_published_configs_did_not_change(self) -> None:
+        """A fixed budget gives the digest of before the task times, so `publish` still finds the published batches."""
+        expected = {"sol-6-2-codex-2026-12-05": "8b54cd66a6d9", "tsundere-12b-portable": "f6a03563cdf9", "tsundere-12b-portable-prior-passes": "2601a1acf2f5"}
+        for name, digest in expected.items():
+            with self.subTest(name=name):
+                self.assertEqual(experiments.load_experiment(REPO / "config" / f"{name}.toml").digest, digest)
 
     def test_unknown_run_key(self) -> None:
         with self.assertRaisesRegex(DefinitionError, "max_minuts"):
@@ -79,7 +96,7 @@ class ExperimentTest(unittest.TestCase):
         digest = experiments.load_experiment(self.config(base + MODEL)).digest
         self.assertRegex(digest, "^[0-9a-f]{12}$")
         self.assertEqual(experiments.load_experiment(self.config(base + 'description = "new text"\nagent_version = "6"\n' + MODEL)).digest, digest)
-        for change in ("max_minutes = 5\n", "runs = 2\n", "max_steps = 40\n"):
+        for change in ("max_minutes = 5\n", "runs = 2\n", "max_steps = 40\n", "time_factor = 2\n", "tokens_per_minute = 0\n"):
             self.assertNotEqual(experiments.load_experiment(self.config(base + change + MODEL)).digest, digest, change)
         self.assertNotEqual(experiments.load_experiment(self.config('[run]\ntasks = "t1"\n' + MODEL)).digest, digest)
         self.assertNotEqual(experiments.load_experiment(self.config(base + MODEL + 'reasoning_effort = "high"\n')).digest, digest)
@@ -102,7 +119,7 @@ class PlanTest(unittest.TestCase):
 
     def test_config_sets_the_batch(self) -> None:
         plan = self.plan("--config", str(self.root / "exp.toml"))
-        self.assertEqual((plan.models, plan.tasks, plan.runs, plan.max_steps, plan.max_minutes), (["exp"], "all", 2, 80, 5.0))
+        self.assertEqual((plan.models, plan.tasks, plan.runs, plan.budget), (["exp"], "all", 2, Budget(max_minutes=5.0)))
 
     def test_config_refuses_other_batch_options(self) -> None:
         with self.assertRaisesRegex(DefinitionError, "--runs"):
@@ -112,7 +129,14 @@ class PlanTest(unittest.TestCase):
 
     def test_options_without_config(self) -> None:
         plan = self.plan("t1", "--model", "exp", "--max-minutes", "3")
-        self.assertEqual((plan.models, plan.tasks, plan.runs, plan.max_steps, plan.max_minutes), (["exp"], "t1", 1, 80, 3.0))
+        self.assertEqual((plan.models, plan.tasks, plan.runs, plan.budget), (["exp"], "t1", 1, Budget(max_minutes=3.0)))
+        plan = self.plan("t1", "--model", "exp", "--time-factor", "2", "--tokens-per-minute", "500", "--max-steps", "9")
+        self.assertEqual(plan.budget, Budget(time_factor=2.0, max_steps=9, tokens_per_minute=500))
+        self.assertEqual(self.plan("t1", "--model", "exp").budget, Budget())
+        with self.assertRaisesRegex(DefinitionError, "time_factor"):
+            self.plan("t1", "--model", "exp", "--time-factor", "0")
+        with self.assertRaisesRegex(DefinitionError, "--time-factor"):
+            self.plan("--config", str(self.root / "exp.toml"), "--time-factor", "2")
 
     def test_run_uses_the_direct_endpoint_without_saving_a_profile(self) -> None:
         args = cli.build_parser().parse_args([
@@ -173,8 +197,8 @@ class PlanTest(unittest.TestCase):
         agent.name = "builtin"
         with self.assertRaisesRegex(DefinitionError, "needs version 5 of the agent builtin, but version 6 is installed"):
             cli.check_agent_version(plan, agent)
-        cli.check_agent_version(cli.BatchPlan(plan.definitions, plan.models, plan.tasks, 1, 80, 20.0, "6"), agent)
-        cli.check_agent_version(cli.BatchPlan(plan.definitions, plan.models, plan.tasks, 1, 80, 20.0), agent)
+        cli.check_agent_version(cli.BatchPlan(plan.definitions, plan.models, plan.tasks, 1, Budget(), "6"), agent)
+        cli.check_agent_version(cli.BatchPlan(plan.definitions, plan.models, plan.tasks, 1, Budget()), agent)
 
     def test_run_gives_the_batch_the_digest_of_the_config(self) -> None:
         config = self.root / "exp.toml"

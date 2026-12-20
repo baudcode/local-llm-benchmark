@@ -9,6 +9,7 @@ from pathlib import Path
 
 from llm_bench import paths
 from llm_bench.agents.base import Agent, Limits, RunStats
+from llm_bench.budget import Budget
 from llm_bench.clean import remove
 from llm_bench.context import context_need
 from llm_bench.models import ModelDef, server_context
@@ -22,15 +23,27 @@ MAX_INVALID_IN_A_ROW = 2
 
 @dataclass(frozen=True)
 class BatchTag:
-    """Identity and limits of one batch. Each record of the batch stores these fields."""
+    """Identity and limits of one batch. Each record of the batch stores these fields.
+
+    ``max_minutes`` is None when the time limit comes from each task. Each run record has the limits of its own run
+    in ``time_limit_minutes`` and ``token_limit``.
+    """
 
     batch: str
     config_digest: str
-    max_minutes: float
-    max_steps: int
+    max_minutes: float | None
+    max_steps: int | None
     agent_overhead_tokens: int
     controller_platform: str = ""
     sandbox_backend: str = ""
+    time_factor: float | None = None
+    tokens_per_minute: int = 0
+
+    @classmethod
+    def of(cls, budget: Budget, digest: str, overhead: int, controller: str = "", backend: str = "") -> "BatchTag":
+        """Build the tag of a batch that starts now."""
+        factor = budget.time_factor if budget.max_minutes is None else None
+        return cls(time.strftime("%Y%m%d-%H%M%S"), digest, budget.max_minutes, budget.step_limit, overhead, controller, backend, factor, budget.token_rate)
 
 
 def invalid_reason(stats: RunStats, grader_exit: int, context_tokens: int) -> str:
@@ -106,7 +119,7 @@ def run_model(task: Task, model: ModelDef, agent: Agent, limits: Limits, log: Ru
         task: The task to run.
         model: Model of the run.
         agent: Agent of the run.
-        limits: Reply limit, time limit (without grading) and context size.
+        limits: Time limit (without grading), token and reply limits, and context size.
         log: Progress output; it shows the folders, each action of the agent and the grade.
         tag: Identity of the batch; the record stores it.
 
@@ -126,6 +139,9 @@ def run_model(task: Task, model: ModelDef, agent: Agent, limits: Limits, log: Ru
     log.info("transcript", str(transcript))
     log.info("python", str(env_dir) if env_dir else "no task environment")
     log.info("answer files", ", ".join(task.outputs) or "none; the task changes files that exist")
+    counts = getattr(agent, "uses_token_and_reply_limits", False)
+    extra = (f", {limits.max_tokens:,} tokens" if limits.max_tokens else "") + (f", {limits.max_steps} replies" if limits.max_steps else "")
+    log.info("budget", f"{limits.max_minutes:g} min" + (extra if counts else ""))
     log.note(f"agent {agent.name} started")
     try:
         sandbox = tag.sandbox_backend != "none"
@@ -153,7 +169,7 @@ def run_model(task: Task, model: ModelDef, agent: Agent, limits: Limits, log: Ru
         "log_tail": result.log_tail[-1200:],
     }
     record |= asdict(tag)
-    record["context_tokens"] = limits.context_tokens
+    record |= {"context_tokens": limits.context_tokens, "time_limit_minutes": limits.max_minutes, "token_limit": limits.max_tokens}
     if model.remote_session:
         record["remote_session"] = model.remote_session
     with (out / "results.jsonl").open("a") as handle:
@@ -188,15 +204,14 @@ def skip_task(task: Task, model: ModelDef, agent: Agent, context_tokens: int, lo
     log.result(f"{task.id}: SKIPPED ({reason})", "skipped")
 
 
-def run_batch(tasks: list[Task], model: ModelDef, agent: Agent, max_steps: int, max_minutes: float, log: RunLog, digest: str = "", *, sandbox: bool = True) -> int:
+def run_batch(tasks: list[Task], model: ModelDef, agent: Agent, budget: Budget, log: RunLog, digest: str = "", *, sandbox: bool = True) -> int:
     """Run tasks in sequence and show the progress. Stop when the setup looks broken.
 
     Args:
         tasks: Tasks of the batch, with one entry for each run.
         model: Model of the batch, with its endpoint resolved.
         agent: Agent of the batch.
-        max_steps: Reply limit of one run.
-        max_minutes: Time limit of one run, without grading.
+        budget: Time, token and reply limits; the time limit of a run does not include grading.
         log: Progress output.
         digest: Hash of the settings of the batch; `publish` compares it with the config.
 
@@ -211,20 +226,20 @@ def run_batch(tasks: list[Task], model: ModelDef, agent: Agent, max_steps: int, 
         ]
     runnable = [task for task in tasks if not task.skip_reason]
     if not runnable:
-        tag = BatchTag(time.strftime("%Y%m%d-%H%M%S"), digest, max_minutes, max_steps, 0)
+        tag = BatchTag.of(budget, digest, 0)
         for task in tasks:
             skip_task(task, model, agent, model.context_tokens, log, tag)
         log.summary("all selected tasks are skipped")
         return 0
     context_tokens = server_context(model)
-    limits = Limits(max_steps=max_steps, max_minutes=max_minutes, context_tokens=context_tokens)
-    log.header(model.name, agent.name, agent.version(), len(tasks), limits, model.reasoning_effort)
+    counts = getattr(agent, "uses_token_and_reply_limits", False)
+    log.header(model.name, agent.name, agent.version(), len(tasks), context_tokens, budget.describe(time_only=not counts), model.reasoning_effort)
     backend = sandbox_backend(sandbox)
     log.info("sandbox", backend)
     if preflight(runnable, model, agent, log, sandbox=sandbox):
         log.summary("preflight failed, no run started")
         return 2
-    tag = BatchTag(time.strftime("%Y%m%d-%H%M%S"), digest, max_minutes, max_steps, agent.overhead_tokens(model)[0], platform.platform(), backend)
+    tag = BatchTag.of(budget, digest, agent.overhead_tokens(model)[0], platform.platform(), backend)
     outcomes: list[bool | None] = []
     for index, task in enumerate(tasks, 1):
         log.task(index, len(tasks), task.id, task.topic)
@@ -236,7 +251,7 @@ def run_batch(tasks: list[Task], model: ModelDef, agent: Agent, max_steps: int, 
         if need.needed > context_tokens:
             skip_task(task, model, agent, context_tokens, log, tag, needed_tokens=need.needed)
             continue
-        outcomes.append(run_model(task, model, agent, limits, log, tag))
+        outcomes.append(run_model(task, model, agent, budget.limits(task, context_tokens), log, tag))
         if outcomes[-MAX_INVALID_IN_A_ROW:] == [None] * MAX_INVALID_IN_A_ROW:
             log.problem(f"stopped: {MAX_INVALID_IN_A_ROW} runs in a row are not valid. Correct the setup before you continue.")
             return 2

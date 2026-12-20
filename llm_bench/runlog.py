@@ -4,7 +4,6 @@ import time
 from collections.abc import Callable
 from typing import TextIO
 
-from llm_bench.agents.base import Limits
 from llm_bench.term import Painter
 
 INDENT = "  "
@@ -55,15 +54,15 @@ class RunLog:
         seconds = int(self.clock() - self.task_start)
         return f"{seconds // 60:02d}:{seconds % 60:02d}"
 
-    def header(self, model: str, agent: str, version: str, runs: int, limits: Limits, effort: str = "") -> None:
+    def header(self, model: str, agent: str, version: str, runs: int, context_tokens: int, budget: str, effort: str = "") -> None:
         """Print what the batch runs and with which limits."""
         paint = self.paint
         dot = paint(" · ", "dim")
-        facts = [f"model {paint(model, 'cyan', 'bold')}", f"agent {paint(f'{agent} v{version}', 'magenta', 'bold')}", f"context {limits.context_tokens:,} tokens"]
+        facts = [f"model {paint(model, 'cyan', 'bold')}", f"agent {paint(f'{agent} v{version}', 'magenta', 'bold')}", f"context {context_tokens:,} tokens"]
         if effort:
             facts.append(f"reasoning effort {paint(effort, 'bold')}")
         self._print(paint("llm-bench run", "bold") + dot + dot.join(facts), always=True)
-        self._print(paint(f"{count(runs, 'run')} · limits for each run: {limits.max_minutes:g} min and {limits.max_steps} replies", "dim"), always=True)
+        self._print(paint(f"{count(runs, 'run')} · limits for each run: {budget}", "dim"), always=True)
 
     def stage(self, title: str) -> None:
         """Start a part of the batch that is not a task, for example the preflight."""

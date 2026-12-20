@@ -10,6 +10,7 @@ from unittest import mock
 
 from llm_bench import paths
 from llm_bench.agents.builtin import BuiltinAgent
+from llm_bench.budget import Budget
 from llm_bench.models import AgentDef
 from llm_bench.runlog import RunLog
 from llm_bench.runs import run_batch
@@ -47,7 +48,7 @@ class RunBatchTest(unittest.TestCase):
         endpoint = Endpoint(replies, context_tokens)
         self.addCleanup(endpoint.close)
         log = RunLog(self.out, Painter(False), quiet, width=200)
-        return run_batch([load_task("mini")], endpoint.model, self.agent, 40, 10, log)
+        return run_batch([load_task("mini")], endpoint.model, self.agent, Budget(max_minutes=10, max_steps=40), log)
 
     def test_progress_shows_each_stage_of_a_run(self) -> None:
         self.assertEqual(self.batch([PREFLIGHT, *SOLVE], 32768), 0)
@@ -55,7 +56,8 @@ class RunBatchTest(unittest.TestCase):
         work = next(line for line in text.splitlines() if "work folder" in line).split()[-1]
         self.assertEqual((Path(work) / "answer.txt").read_text().strip(), "42")
         expected = [
-            "llm-bench run · model fake · agent builtin v6 · context 32,768 tokens",
+            "llm-bench run · model fake · agent builtin v7 · context 32,768 tokens",
+            "1 run · limits for each run: 10 min, 40 replies",
             "▸ Preflight",
             "✔ agent and endpoint",
             "✔ agent overhead:",
@@ -66,6 +68,7 @@ class RunBatchTest(unittest.TestCase):
             "transcript     " + str(self.root / "runs" / "fake" / "mini-"),
             "python         no task environment",
             "answer files   answer.txt",
+            "budget         10 min, 40 replies",
             "· agent builtin started",
             "$ echo 42 > answer.txt  reply 1 · prompt 700 tokens",
             "↳ exit 0 · ",
@@ -85,12 +88,13 @@ class RunBatchTest(unittest.TestCase):
         self.assertEqual((record["agent_name"], record["passed"], record["invalid"]), ("builtin", True, ""))
         self.assertRegex(record["batch"], r"^\d{8}-\d{6}$")
         self.assertEqual((record["config_digest"], record["max_minutes"], record["max_steps"]), ("", 10, 40))
+        self.assertEqual((record["time_limit_minutes"], record["token_limit"], record["time_factor"], record["tokens_per_minute"]), (10, None, None, 0))
         self.assertGreater(record["agent_overhead_tokens"], 0)
 
     def test_skip_record_has_the_batch_of_the_command(self) -> None:
         endpoint = Endpoint([PREFLIGHT], 1000)
         self.addCleanup(endpoint.close)
-        self.assertEqual(run_batch([load_task("mini")], endpoint.model, self.agent, 40, 10, RunLog(self.out, Painter(False), True, width=200), "abc123"), 0)
+        self.assertEqual(run_batch([load_task("mini")], endpoint.model, self.agent, Budget(max_minutes=10, max_steps=40), RunLog(self.out, Painter(False), True, width=200), "abc123"), 0)
         record = json.loads((self.root / "runs" / "fake" / "results.jsonl").read_text())
         self.assertIn("skipped", record)
         self.assertRegex(record["batch"], r"^\d{8}-\d{6}$")

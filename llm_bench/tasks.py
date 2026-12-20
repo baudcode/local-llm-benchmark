@@ -31,6 +31,7 @@ class Task:
     context_files: tuple[str, ...]
     skip_reason: str = ""
     images: tuple[str, ...] = ()
+    agent_minutes: float = 0
 
 
 @dataclass
@@ -67,7 +68,16 @@ def load_task(task_id: str) -> Task:
         context_files=tuple(meta.get("context_files", [])),
         skip_reason=meta.get("skip_reason", ""),
         images=tuple(meta.get("images", [])),
+        agent_minutes=_agent_minutes(task_id, meta),
     )
+
+
+def _agent_minutes(task_id: str, meta: dict[str, object]) -> float:
+    """Return the optional ``agent_minutes`` of a task, or 0 when the task has none."""
+    value = meta.get("agent_minutes", 0)
+    if "agent_minutes" in meta and (type(value) not in (int, float) or value <= 0):
+        raise ValueError(f"tasks/{task_id}/task.toml: agent_minutes must be a positive number")
+    return float(value)
 
 
 def task_ids(selector: str) -> list[str]:

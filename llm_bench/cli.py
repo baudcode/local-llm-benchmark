@@ -12,9 +12,10 @@ from pathlib import Path
 from llm_bench import paths
 from llm_bench.agents import get_agent
 from llm_bench.agents.base import Agent
+from llm_bench.budget import DEFAULT_TIME_FACTOR, DEFAULT_TOKENS_PER_MINUTE, MIN_TASK_MINUTES, Budget
 from llm_bench.clean import clean
 from llm_bench.context import measure_context, render_context, write_context_report
-from llm_bench.experiments import DEFAULT_MAX_MINUTES, DEFAULT_MAX_STEPS, DEFAULT_RUNS, batch_digest, load_experiment
+from llm_bench.experiments import DEFAULT_RUNS, batch_digest, load_experiment
 from llm_bench.leaderboard import publish
 from llm_bench.llama import llama_endpoint
 from llm_bench.login_proxy import with_endpoint
@@ -53,8 +54,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--model", action="append", default=[], help="Configured model name. Repeat to run a sequence, or use one result alias with --endpoint.")
     run.add_argument("--config", type=Path, help="Config file in config/. It sets the model, the tasks, the runs and the limits.")
     run.add_argument("--runs", type=int, help=f"Default: {DEFAULT_RUNS}.")
-    run.add_argument("--max-steps", type=int, help=f"Default: {DEFAULT_MAX_STEPS}.")
-    run.add_argument("--max-minutes", type=float, help=f"Default: {DEFAULT_MAX_MINUTES:g}.")
+    run.add_argument("--time-factor", type=float, help=f"Time limit of a task: its human_minutes (or agent_minutes) times this factor, at least {MIN_TASK_MINUTES:g} min. Default: {DEFAULT_TIME_FACTOR:g}.")
+    run.add_argument("--max-minutes", type=float, help="The same time limit for each task, in place of the task time. Turns the default token limit off.")
+    run.add_argument("--tokens-per-minute", type=int, help=f"Token limit of the built-in agent for each minute of the time limit; 0 turns it off. Default: {DEFAULT_TOKENS_PER_MINUTE:,} with task times, off with --max-minutes.")
+    run.add_argument("--max-steps", type=int, help="Reply limit of the built-in agent; 0 turns it off. Default: no limit with task times, 80 with --max-minutes.")
     run.add_argument("-q", "--quiet", action="store_true", help="Show only problems, the result of each run and the summary.")
     run.add_argument("--no-sandbox", action="store_true", help="Run without Bubblewrap on a Linux controller.")
     ctx = sub.add_parser("context", help="Write the context need of each task.")
@@ -171,14 +174,14 @@ class BatchPlan:
     models: list[str]
     tasks: str
     runs: int
-    max_steps: int
-    max_minutes: float
+    budget: Budget
     agent_version: str = ""
 
 
 def plan_batch(args: argparse.Namespace) -> BatchPlan:
     """Read the batch of a `run` command from a config file, or from the options and ``models.toml``."""
     options = {"a task": args.task, "--model": args.model, "--agent": args.agent, "--runs": args.runs, "--max-steps": args.max_steps, "--max-minutes": args.max_minutes}
+    options |= {"--time-factor": args.time_factor, "--tokens-per-minute": args.tokens_per_minute}
     options["--context-tokens"] = args.context_tokens
     if args.config:
         given = [name for name, value in options.items() if value not in (None, "", [])]
@@ -186,14 +189,18 @@ def plan_batch(args: argparse.Namespace) -> BatchPlan:
         if given:
             raise DefinitionError(f"--config sets the full batch. Remove {', '.join(given)}, or change the config file.")
         experiment = load_experiment(args.config)
-        return BatchPlan(experiment.definitions, [experiment.name], experiment.tasks, experiment.runs, experiment.max_steps, experiment.max_minutes, experiment.agent_version)
+        return BatchPlan(experiment.definitions, [experiment.name], experiment.tasks, experiment.runs, experiment.budget, experiment.agent_version)
     if not args.task or (not args.model and args.endpoint is None):
         raise DefinitionError("run needs a task and either --model or --endpoint, or --config")
     runs = DEFAULT_RUNS if args.runs is None else args.runs
-    max_steps = DEFAULT_MAX_STEPS if args.max_steps is None else args.max_steps
-    max_minutes = DEFAULT_MAX_MINUTES if args.max_minutes is None else args.max_minutes
+    time_factor = DEFAULT_TIME_FACTOR if args.time_factor is None else args.time_factor
+    budget = Budget(time_factor, args.max_minutes, args.max_steps, args.tokens_per_minute)
+    try:
+        budget.check()
+    except ValueError as exc:
+        raise DefinitionError(f"run: {exc}") from exc
     definitions, names = command_models(args, args.model)
-    return BatchPlan(definitions, names, args.task, runs, max_steps, max_minutes)
+    return BatchPlan(definitions, names, args.task, runs, budget)
 
 
 def check_agent_version(plan: BatchPlan, agent: Agent) -> None:
@@ -220,9 +227,9 @@ def run_models(args: argparse.Namespace) -> int:
             if needs_endpoint:
                 check_agent_version(plan, agent)
             kind = plan.definitions.agent(args.agent or model.agent).kind
-            digest = batch_digest(model, kind, task_ids(plan.tasks), plan.runs, plan.max_steps, plan.max_minutes)
+            digest = batch_digest(model, kind, task_ids(plan.tasks), plan.runs, plan.budget)
             with endpoint(model) if needs_endpoint else nullcontext(model) as active:
-                status = run_batch(tasks, active, agent, plan.max_steps, plan.max_minutes, log, digest, sandbox=not args.no_sandbox)
+                status = run_batch(tasks, active, agent, plan.budget, log, digest, sandbox=not args.no_sandbox)
         except (DefinitionError, SandboxError) as exc:
             if len(selections) == 1:
                 raise
