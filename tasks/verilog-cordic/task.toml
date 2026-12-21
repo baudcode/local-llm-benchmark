@@ -1,0 +1,6 @@
+topic = "hardware"
+title = "Verilog CORDIC sine and cosine"
+human_minutes = 25
+grade_timeout_s = 120
+outputs = []
+context_files = ["cordic.v"]

@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from llm_bench.agents.base import MAX_REPLY_TOKENS, PROMPT_MARGIN_TOKENS, Limits, Progress, RunStats, outputs_note
+from llm_bench.agents.base import PROMPT_MARGIN_TOKENS, Limits, Progress, RunStats, outputs_note
 from llm_bench.models import AgentDef, ModelDef, count_tokens
 from llm_bench.sandbox import CUT_MARK, Workspace, run_bash
 
@@ -211,7 +211,7 @@ def chat(model: ModelDef, messages: list[dict[str, object]]) -> dict[str, object
     """Request a reply in the agent loop's Chat Completions format."""
     if model.api == "responses":
         return responses(model, messages)
-    body = {"model": model.model_id, "messages": messages, "tools": TOOLS, "max_tokens": MAX_REPLY_TOKENS}
+    body = {"model": model.model_id, "messages": messages, "tools": TOOLS, "max_tokens": model.max_reply_tokens}
     if model.reasoning_effort:
         body["reasoning_effort"] = model.reasoning_effort
     request = urllib.request.Request(model.base_url + "/chat/completions", json.dumps(body).encode(), model.headers())
@@ -235,7 +235,7 @@ def responses(model: ModelDef, messages: list[dict[str, object]]) -> dict[str, o
         "model": model.model_id,
         "input": items,
         "tools": [{"type": "function", **tool["function"], "strict": False} for tool in TOOLS],
-        "max_output_tokens": MAX_REPLY_TOKENS,
+        "max_output_tokens": model.max_reply_tokens,
         "store": False,
     }
     if model.reasoning_effort:
@@ -353,7 +353,7 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
         Counters of the run.
     """
     max_steps, max_minutes = limits.max_steps, limits.max_minutes
-    prompt_target = limits.context_tokens - MAX_REPLY_TOKENS - PROMPT_MARGIN_TOKENS
+    prompt_target = limits.context_tokens - model.max_reply_tokens - PROMPT_MARGIN_TOKENS
     stats = RunStats()
     start = time.time()
     messages: list[dict[str, object]] = [
