@@ -265,9 +265,9 @@ def responses(model: ModelDef, messages: list[dict[str, object]], tools: list[di
                     if url.startswith("data:"):
                         parts.append({"type": "input_image", "image_url": url})
             if parts:
-                items.append({"role": role, "content": parts})
+                items.append({"type": "message", "role": role, "content": parts})
         elif content or role != "assistant":
-            items.append({"role": role, "content": content})
+            items.append({"type": "message", "role": role, "content": content})
         for call in message.get("tool_calls", []):
             items.append({"type": "function_call", "call_id": call["id"], **call["function"]})
     body = {
