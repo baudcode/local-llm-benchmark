@@ -41,6 +41,8 @@ def _record_row(rec: dict[str, object]) -> str:
     checks = f"{sum(rec['checks'].values())}/{len(rec['checks'])}"
     minutes = f"{stats['seconds'] / 60:.1f} min"
     result = "INVALID" if rec.get("invalid") else "PASS" if rec["passed"] else "fail"
+    if "points" in rec:
+        result += " " + str(rec["points"]) + "/100"
     helped = f"{stats.get('finish_rejections', 0)}{' +warn' if stats.get('budget_warning') else ''}"
     agent = f"{agent_of(rec)} v{rec.get('agent_version', 1)}"
     return (
