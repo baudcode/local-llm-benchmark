@@ -12,6 +12,10 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from llm_bench.feedback import Feedback
 
 from llm_bench import paths
 
@@ -93,6 +97,7 @@ class Workspace:
     flutter_cache: Path | None = None
     sandbox: bool = True
     images: tuple[str, ...] = ()
+    feedback: "Feedback | None" = None
 
     def missing_outputs(self) -> list[str]:
         """Return the declared answer files that do not exist."""

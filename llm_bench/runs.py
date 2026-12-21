@@ -7,6 +7,8 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
+from llm_bench.agents.builtin import BuiltinAgent
+from llm_bench.feedback import Feedback
 from llm_bench import paths
 from llm_bench.agents.base import Agent, Limits, RunStats
 from llm_bench.clean import remove
@@ -131,6 +133,8 @@ def run_model(task: Task, model: ModelDef, agent: Agent, limits: Limits, log: Ru
         sandbox = tag.sandbox_backend != "none"
         flutter_cache = stage_flutter_cache(tmp) if sandbox and task.topic.startswith("flutter-") else None
         space = Workspace(workdir.resolve(), env_dir, task.outputs, tmp, flutter_cache, sandbox, images=task.images)
+        if task.topic == "regex" and isinstance(agent, BuiltinAgent):
+            space.feedback = Feedback(task.id.removeprefix("regex-"))
         stats = agent.run(space, model, limits, transcript, log)
     finally:
         remove(tmp)
@@ -139,6 +143,8 @@ def run_model(task: Task, model: ModelDef, agent: Agent, limits: Limits, log: Ru
     )
     log.note(f"grading with tests/grade.sh, limit {task.grade_timeout_s} s")
     result = grade(task, workdir)
+    if space.feedback is not None:
+        space.feedback.finalize(workdir, result, transcript)
     invalid = invalid_reason(stats, result.exit_code, limits.context_tokens)
     record = {"task": task.id, "topic": task.topic, "model": model.name, "stamp": stamp, "passed": result.passed and not invalid, "invalid": invalid, "checks": result.checks}
     if result.score is not None and not invalid:

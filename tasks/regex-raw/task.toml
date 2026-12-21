@@ -1,0 +1,6 @@
+topic = "regex"
+title = "Extract updates from raw logs"
+human_minutes = 15
+grade_timeout_s = 50
+outputs = ["pattern.txt"]
+context_files = ["pattern.txt"]

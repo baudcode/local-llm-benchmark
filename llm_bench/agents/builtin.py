@@ -311,7 +311,11 @@ def handle_reply(message: dict[str, object], messages: list[dict[str, object]], 
         name = call.get("function", {}).get("name", "")
         stats.tool_calls += 1
         progress.action(describe_call(name, args or {}), detail)
-        if name == "finish":
+        if space.feedback is not None and name == "finish" and args is not None:
+            finished, result = space.feedback.submit(space.workdir, final=args.get("summary") == "final")
+            stats.finish_rejections += int(not finished)
+            progress.outcome(result[:150], finished)
+        elif name == "finish" and space.feedback is None:
             missing = space.missing_outputs()
             finished = not missing
             stats.finish_rejections += bool(missing)
@@ -322,6 +326,8 @@ def handle_reply(message: dict[str, object], messages: list[dict[str, object]], 
             stats.cut_outputs += CUT_MARK in result
             progress.outcome(*describe_result(name, result))
         messages.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": result})
+        if finished and space.feedback is not None:
+            break
     return finished
 
 
