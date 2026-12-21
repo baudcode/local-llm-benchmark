@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from llm_bench.agents.base import PROMPT_MARGIN_TOKENS, Limits, Progress, RunStats, outputs_note
+from llm_bench.agents.base import IMAGE_TOKENS, PROMPT_MARGIN_TOKENS, Limits, Progress, RunStats, outputs_note
 from llm_bench.models import AgentDef, ModelDef, count_tokens
 from llm_bench.sandbox import CUT_MARK, Workspace, run_bash
 
@@ -166,8 +166,18 @@ def describe_result(name: str, result: str) -> tuple[str, bool]:
 
 
 def history_chars(messages: list[dict[str, object]]) -> int:
-    """Return the size of the history as JSON characters."""
-    return sum(len(json.dumps(m)) for m in messages)
+    """Return the history size as JSON characters, excluding image base64."""
+    total = 0
+    for message in messages:
+        content = message.get("content")
+        if isinstance(content, list):
+            content = [
+                {**part, "image_url": {"url": ""}} if part.get("type") == "image_url" else part
+                for part in content
+            ]
+            message = {**message, "content": content}
+        total += len(json.dumps(message))
+    return total
 
 
 def shorten_old(messages: list[dict[str, object]], budget: int) -> None:
@@ -384,6 +394,17 @@ def _encode_image(path: Path) -> str:
     return f"data:{mime};base64,{base64.b64encode(data).decode()}"
 
 
+def _image_path(workdir: Path, name: str) -> Path:
+    """Resolve an image inside the work folder, rejecting missing and escaping paths."""
+    if not name or Path(name).is_absolute():
+        raise ValueError(f"invalid image path: {name!r}")
+    root = workdir.resolve()
+    path = (root / name).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        raise ValueError(f"image is missing or outside the work folder: {name}")
+    return path
+
+
 def budget_warning(space: Workspace, replies_left: int) -> str:
     """Build the one-time warning that the reply or time budget is almost used."""
     files = f" The task needs these answer files: {', '.join(space.outputs)}." if space.outputs else ""
@@ -404,7 +425,10 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
         Counters of the run.
     """
     max_steps, max_minutes = limits.max_steps, limits.max_minutes
-    prompt_target = limits.context_tokens - model.max_reply_tokens - PROMPT_MARGIN_TOKENS
+    image_count = len(space.images or [])
+    prompt_target = limits.context_tokens - model.max_reply_tokens - PROMPT_MARGIN_TOKENS - image_count * IMAGE_TOKENS
+    if prompt_target <= 0:
+        raise ValueError(f"insufficient context for {image_count} image(s) and one reply")
     stats = RunStats()
     start = time.time()
     # Build the initial user message, including images when available.
@@ -412,12 +436,11 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
     if space.images:
         image_parts = [{"type": "text", "text": user_text}]
         for name in space.images:
-            image_path = space.workdir / name
-            if image_path.is_file():
-                image_parts.append({
-                    "type": "image_url",
-                    "image_url": {"url": _encode_image(image_path)},
-                })
+            image_path = _image_path(space.workdir, name)
+            image_parts.append({
+                "type": "image_url",
+                "image_url": {"url": _encode_image(image_path)},
+            })
         initial_user: dict[str, object] = {"role": "user", "content": image_parts}
     else:
         initial_user = {"role": "user", "content": user_text}
@@ -467,8 +490,10 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
             usage = reply.get("usage") or {}
             stats.prompt_tokens += int(usage.get("prompt_tokens", 0))
             stats.max_prompt_tokens = max(stats.max_prompt_tokens, int(usage.get("prompt_tokens", 0)))
-            if int(usage.get("prompt_tokens", 0)) > 2000:
-                chars_per_token = min(chars_per_token, sent_chars / int(usage["prompt_tokens"]))
+            prompt_tokens = int(usage.get("prompt_tokens", 0))
+            text_prompt_tokens = prompt_tokens - image_count * IMAGE_TOKENS
+            if prompt_tokens > 2000 and text_prompt_tokens > 0:
+                chars_per_token = min(chars_per_token, sent_chars / text_prompt_tokens)
             stats.completion_tokens += int(usage.get("completion_tokens", 0))
             _record_timings(stats, reply.get("timings"))
             message = (reply.get("choices") or [{}])[0].get("message") or {}

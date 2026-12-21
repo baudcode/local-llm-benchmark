@@ -31,6 +31,10 @@ class RunStats:
     decode_ms: float = 0.0
 
 
+# Approximate per-image token reserve; image base64 is not counted as text.
+IMAGE_TOKENS = 1000
+
+
 @dataclass(frozen=True)
 class Limits:
     """Limits of one agent run."""
