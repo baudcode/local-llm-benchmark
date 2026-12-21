@@ -207,11 +207,13 @@ def fit_history(messages: list[dict[str, object]], budget: int) -> None:
             message["content"] = content[:1200] + "\n[... removed ...]\n" + content[-1200:]
 
 
-def chat(model: ModelDef, messages: list[dict[str, object]]) -> dict[str, object]:
+def chat(model: ModelDef, messages: list[dict[str, object]], tools: list[dict[str, object]] | None = None) -> dict[str, object]:
     """Request a reply in the agent loop's Chat Completions format."""
+    if tools is None:
+        tools = TOOLS
     if model.api == "responses":
-        return responses(model, messages)
-    body = {"model": model.model_id, "messages": messages, "tools": TOOLS, "max_tokens": model.max_reply_tokens}
+        return responses(model, messages, tools)
+    body = {"model": model.model_id, "messages": messages, "tools": tools, "max_tokens": model.max_reply_tokens}
     if model.reasoning_effort:
         body["reasoning_effort"] = model.reasoning_effort
     request = urllib.request.Request(model.base_url + "/chat/completions", json.dumps(body).encode(), model.headers())
@@ -219,8 +221,10 @@ def chat(model: ModelDef, messages: list[dict[str, object]]) -> dict[str, object
         return json.load(response)
 
 
-def responses(model: ModelDef, messages: list[dict[str, object]]) -> dict[str, object]:
+def responses(model: ModelDef, messages: list[dict[str, object]], tools: list[dict[str, object]] | None = None) -> dict[str, object]:
     """Translate the local conversation to stateless Responses requests."""
+    if tools is None:
+        tools = TOOLS
     items = []
     for message in messages:
         role = message["role"]
@@ -234,7 +238,7 @@ def responses(model: ModelDef, messages: list[dict[str, object]]) -> dict[str, o
     body = {
         "model": model.model_id,
         "input": items,
-        "tools": [{"type": "function", **tool["function"], "strict": False} for tool in TOOLS],
+        "tools": [{"type": "function", **tool["function"], "strict": False} for tool in tools],
         "max_output_tokens": model.max_reply_tokens,
         "store": False,
     }
@@ -311,7 +315,10 @@ def handle_reply(message: dict[str, object], messages: list[dict[str, object]], 
         name = call.get("function", {}).get("name", "")
         stats.tool_calls += 1
         progress.action(describe_call(name, args or {}), detail)
-        if space.feedback is not None and name == "finish" and args is not None:
+        if space.shopping is not None:
+            finished, result = space.shopping.call(name, args) if args is not None else (False, BAD_ARGS)
+            progress.outcome(result[:150], not result.startswith("error"))
+        elif space.feedback is not None and name == "finish" and args is not None:
             finished, result = space.feedback.submit(space.workdir, final=args.get("summary") == "final")
             stats.finish_rejections += int(not finished)
             progress.outcome(result[:150], finished)
@@ -326,7 +333,7 @@ def handle_reply(message: dict[str, object], messages: list[dict[str, object]], 
             stats.cut_outputs += CUT_MARK in result
             progress.outcome(*describe_result(name, result))
         messages.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": result})
-        if finished and space.feedback is not None:
+        if finished and (space.feedback is not None or space.shopping is not None):
             break
     return finished
 
@@ -366,6 +373,11 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
         {"role": "system", "content": SYSTEM_PROMPT + (ENV_NOTE if space.env_dir else "")},
         {"role": "user", "content": f"Work folder: {space.workdir}\nStart with: cat INSTRUCTION.md" + outputs_note(space)},
     ]
+    if space.shopping is not None:
+        messages = [
+            {"role": "system", "content": space.shopping.system},
+            {"role": "user", "content": (space.workdir / "INSTRUCTION.md").read_text()},
+        ]
     silent = 0
     chars_per_token = START_CHARS_PER_TOKEN
     with transcript.open("w") as log:
@@ -380,11 +392,14 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
             if low and not stats.budget_warning:
                 stats.budget_warning = True
                 progress.note(f"budget warning sent to the model: approximately {max_steps - stats.steps} replies or 3 minutes are left", warn=True)
-                add_user_text(messages, budget_warning(space, max_steps - stats.steps))
+                if space.shopping is not None:
+                    add_user_text(messages, f"Warning: approximately {max_steps - stats.steps} replies or 3 minutes are left. Submit your offer and call finish now.")
+                else:
+                    add_user_text(messages, budget_warning(space, max_steps - stats.steps))
             fit_history(messages, int(prompt_target * chars_per_token))
             sent_chars = history_chars(messages)
             try:
-                reply = chat(model, messages)
+                reply = chat(model, messages, space.shopping.tools) if space.shopping else chat(model, messages)
             except (urllib.error.URLError, TimeoutError, ValueError) as exc:
                 stats.api_errors += 1
                 detail = exc.read().decode(errors="replace")[:600] if isinstance(exc, urllib.error.HTTPError) else ""

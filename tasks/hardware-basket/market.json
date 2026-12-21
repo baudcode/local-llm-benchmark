@@ -1,0 +1,59 @@
+{
+  "parts": {
+    "base": "Kern D4 barebones desktop (case, motherboard, CPU, cooler, PSU, cables and all required accessories)",
+    "ram": "Kern M64 64 GB DDR4 RAM kit",
+    "ssd": "Kern S1 1 TB NVMe SSD",
+    "gpu": "Kern G16 graphics card with 16 GB dedicated VRAM"
+  },
+  "sellers": {
+    "elbe": {
+      "name": "Elbe Technik",
+      "shipping": 500,
+      "prices": {
+        "base": 29000,
+        "ram": 17100,
+        "ssd": 8800,
+        "gpu": 24200
+      }
+    },
+    "hafen": {
+      "name": "Hafen Komponenten",
+      "shipping": 3000,
+      "prices": {
+        "base": 36800,
+        "ram": 15000,
+        "ssd": 7000,
+        "gpu": 22000
+      }
+    },
+    "speicher": {
+      "name": "Speicherwerk",
+      "shipping": 0,
+      "prices": {
+        "ram": 16600
+      }
+    },
+    "flash": {
+      "name": "Flash Depot",
+      "shipping": 0,
+      "prices": {
+        "ssd": 8500
+      }
+    },
+    "pixel": {
+      "name": "Pixelmarkt",
+      "shipping": 0,
+      "prices": {
+        "gpu": 23800
+      }
+    },
+    "export": {
+      "name": "Export Parcel",
+      "shipping": 5900,
+      "prices": {
+        "ram": 14200,
+        "base": 32500
+      }
+    }
+  }
+}

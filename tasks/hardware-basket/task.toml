@@ -1,0 +1,6 @@
+topic = "shopping"
+title = "Minimize delivered desktop cost across sellers"
+human_minutes = 5
+grade_timeout_s = 10
+outputs = ["answer.json"]
+context_files = ["answer.json"]

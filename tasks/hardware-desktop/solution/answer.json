@@ -1,0 +1,35 @@
+{
+  "history": [
+    {
+      "offer": {
+        "urls": [
+          "https://tower.test/item/pine",
+          "https://tower.test/item/r6",
+          "https://tower.test/item/flash",
+          "https://tower.test/item/blue",
+          "https://tower.test/item/pack"
+        ],
+        "seller_urls": [
+          "https://tower.test/seller/techvault",
+          "https://tower.test/seller/budget-hardware",
+          "https://tower.test/seller/coreparts"
+        ],
+        "net_cents": 76800,
+        "shipping_cents": 2500,
+        "vat_cents": 15067,
+        "total_cents": 94367
+      },
+      "visited": [
+        "https://tower.test/item/pine",
+        "https://tower.test/item/r6",
+        "https://tower.test/item/flash",
+        "https://tower.test/item/blue",
+        "https://tower.test/item/pack",
+        "https://tower.test/seller/techvault",
+        "https://tower.test/seller/budget-hardware",
+        "https://tower.test/seller/coreparts"
+      ],
+      "searches": 1
+    }
+  ]
+}

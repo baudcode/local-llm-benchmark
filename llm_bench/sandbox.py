@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from llm_bench.feedback import Feedback
+    from llm_bench.shopping import ShoppingSession
 
 from llm_bench import paths
 
@@ -98,6 +99,7 @@ class Workspace:
     sandbox: bool = True
     images: tuple[str, ...] = ()
     feedback: "Feedback | None" = None
+    shopping: "ShoppingSession | None" = None
 
     def missing_outputs(self) -> list[str]:
         """Return the declared answer files that do not exist."""
