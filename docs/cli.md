@@ -588,3 +588,14 @@ llm-bench prepare nan-fix /tmp/nan-fix
 # ... work in /tmp/nan-fix ...
 llm-bench grade nan-fix /tmp/nan-fix
 ```
+
+## Sharing results
+
+Before running a public experiment, use a loopback endpoint or local tunnel and a neutral model alias. Keep credentials, hostnames and machine paths in ignored local files. Choose public settings before recording the batch because editing a replay config can break its digest.
+
+1. Set the repository email with `git config --local user.email '<your GitHub noreply address>'`. Check the author and committer with `git log -1 --format=fuller`.
+2. Run `publish --config`. It checks the config and generated page for common privacy risks before writing the page. Direct endpoints appear as “External API”.
+3. Review the full diff, including embedded patches, comments, package lists and scripts. Share relevant hardware, engine versions and checksums. Replace local paths with placeholders and omit unrelated services, raw logs, transcripts and environment dumps. Label adapted examples and keep original evidence private.
+4. Fetch the latest main branch and run `python3 -m llm_bench.privacy origin/main..HEAD`. It checks each commit touching `config/`, `docs/results/` or `docs/leaderboard.md`, including author and committer emails. Fix the original commits before pushing. A later deletion leaves earlier versions visible.
+
+To automate step 4, run `git config --local core.hooksPath .githooks` in a checkout without existing hooks. Otherwise integrate the pre-push script with your current hooks. New branches assume the remote has a local tracking ref for main. The checks use patterns and can miss secrets, custom hostnames and identifying details. Review the diff even when they pass.
