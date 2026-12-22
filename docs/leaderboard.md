@@ -7,7 +7,8 @@ Configurations are ranked by score. Ties are ordered by config name. Compare sco
 | Rank | Config | Model | Agent | Reasoning | Score | Passed runs | Runs not valid | Tasks skipped | Agent time | Prompt tokens | Completion tokens | Output (tok/s) | Decode (tok/s) | Prefill (tok/s) | Last run | Results |
 |---:|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
 | 1 | [`sol-6-2-codex-2026-12-05`](../config/sol-6-2-codex-2026-12-05.toml) | `gpt-6.2-sol` | codex v0.173.0 | default | 100% | 22 of 22 | 0 | 0 of 22 | 21.2 min | 4,122,485 | 32,679 | 25.7 | — | — | 2026-12-05 \* | [results](results/sol-6-2-codex-2026-12-05.md) |
-| 2 | [`tsundere-12b-portable`](../config/tsundere-12b-portable.toml) | `tsundere-12b` | builtin v6 | default | 0% | 0 of 1 | 0 | 0 of 1 | 24.3 min | 136,713 | 34,895 | 23.9 | — | — | 2026-12-06 | [results](results/tsundere-12b-portable.md) |
+| 2 | [`fastest-first`](../config/fastest-first.toml) | `sc_4.12bpw` | builtin v6 | high | 93% | 117 of 126 | 0 | 0 of 42 | 283.8 min | 44,498,467 | 2,105,062 | 41.2 | 60.6 | 1,140.5 | 2026-12-22 | [results](results/fastest-first.md) |
+| 3 | [`tsundere-12b-portable`](../config/tsundere-12b-portable.toml) | `tsundere-12b` | builtin v6 | default | 0% | 0 of 1 | 0 | 0 of 1 | 24.3 min | 136,713 | 34,895 | 23.9 | — | — | 2026-12-06 | [results](results/tsundere-12b-portable.md) |
 
 \* These runs are from before a record stored its batch, so their limits are not verified.
 
