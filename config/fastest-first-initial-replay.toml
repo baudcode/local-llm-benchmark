@@ -1,0 +1,15 @@
+[run]
+tasks = "hardware-basket,hardware-search,regex-bre,hardware-trust,regex-ere"
+runs = 3
+max_minutes = 20
+max_steps = 80
+agent_version = "6"
+
+[models.fastest-first-initial-replay]
+base_url = "http://127.0.0.1:19130/v1"
+model_id = "sc_4.12bpw"
+context_tokens = 262144
+max_reply_tokens = 8192
+api = "chat_completions"
+reasoning_effort = "high"
+agent = "builtin"

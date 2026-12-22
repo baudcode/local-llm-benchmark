@@ -1,0 +1,67 @@
+# NemoChonk-Nano-95B-A7B-Preview EXL3 sc_4.12bpw (turboderp) — vision + MTP test config
+#
+# Dual-GPU layer split: R9700 (dev 0, gfx1201) + RX 7800 XT (dev 1, gfx1101).
+# NOT tensor parallel (cpu_moe_* is incompatible with it, per config_sample.yml).
+#
+# Sizing (verified from safetensors headers, 2026-12-20):
+#   trunk 3.50 GiB + embeddings 0.57 GiB + routed experts 43.77 GiB (28 MoE
+#   layers x 512 experts x ~3.0 MiB). Vision tower weights stay in pinned
+#   host RAM (vision_offload: true); MTP loads from the same quant below.
+#   Usable VRAM ~46.5 GiB after reserves -> cpu_moe_split_experts moves the
+#   coldest 96/512 experts of EVERY MoE layer to the pinned RAM arena
+#   (96 x 28 x ~3.0 MiB ~= 8.1 GiB system RAM), leaving ~39.7 GiB of experts
+#   in VRAM plus ~3 GiB overhead headroom for the 32K cache + activations.
+#   Expert trellis tile width 64 (rate 4, clamped_relu2, gateless) — supported
+#   by the exllamav3 CPU expert kernels (block_sparse_mlp_cpu).
+#
+# Stack: .venv-nemo (exllamav3 1.7.5+rocm10.2.torch2.15.0, torch 2.15 hybrid).
+# NemoChonk architecture support first shipped in exllamav3 v1.7.5 — the
+# 1.7.4+rocm stacks (.venv / .venv-215) CANNOT load this model.
+network:
+  host: 127.0.0.1
+  port: 19130
+  disable_auth: true
+  allowed_origins: []
+  disable_fetch_requests: true
+logging:
+  log_job_text: false
+model:
+  model_dir: /path/to/models/NemoChonk-Nano-95B-A7B-Preview
+  model_name: sc_4.12bpw
+  backend: exllamav3
+  # First smoke test keeps context small; the model supports 1M positions but
+  # raise only after the base config is verified.
+  max_seq_len: 262144
+  cache_size: 262144
+  cache_mode: Q8
+  chunk_size: 1024
+  max_batch_size: 1
+  gpu_split_auto: true
+  # MiB headroom per visible GPU: R9700 first, 7800 XT second.
+  autosplit_reserve: [768, 640]
+  # Coldest 96/512 routed experts of every MoE layer -> pinned RAM arena.
+  # Raise toward ~128 for speed if VRAM allows, lower if the split OOMs.
+  cpu_moe_split_experts: 96
+  cpu_moe_threads: 24
+  cpu_moe_pinned_arena: true
+  ngram_ram: false
+  # Load the vision tower, but keep its weights in pinned host RAM instead of
+  # VRAM. Vision computation still runs on the GPU; this trades speed for VRAM.
+  vision: true
+  vision_offload: true
+  # The chat template reads reasoning_effort (template default: "high").
+  # "low" keeps the smoke tests fast; the reasoning path is still exercised.
+  template_vars_default:
+    reasoning_effort: low
+# Load the MTP component embedded in sc_4.12bpw (mtp_bits 4) for drafting.
+draft_model:
+  draft_mode: mtp
+  draft_num_tokens: 4
+  draft_cache_mode: Q8
+sampling:
+  # Bundled generation_config.json defaults (Mistral 5 / NemoChonk).
+  temperature: {override: 1.0, force: false}
+  top_p: {override: 1.0, force: false}
+  min_p: {override: 0.005, force: false}
+  presence_penalty: {override: 0.0, force: false}
+  repetition_penalty: {override: 1.0, force: false}
