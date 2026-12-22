@@ -8,6 +8,16 @@ Local LLM Benchmarks compares coding models and agents on real programming tasks
 
 The suite includes 22 published tasks. Each task below links to the instructions the agent receives.
 
+The experimental [Cortex-M0+ division benchmarks](tasks/arm-thumb-udivmod/README.md) cover three independent stages. They report partial credit and modeled cycles and require Clang with ARM support, ld.lld and uv.
+
+The built-in agent can tackle [eight hardware shopping tasks](docs/hardware-search.md) spanning frozen markets from GPU selection to tower assembly.
+
+The five [regex benchmarks](docs/regex-benchmarks.md) cover GNU grep, Python captures, raw logs and a download monitor. The built-in agent gets feedback on each submission. The report shows how its answers scored on unseen cases before and after each round of feedback. Run all five with the [local endpoint configuration](config/regex-feedback.toml).
+
+The experimental [Verilog CORDIC benchmark](tasks/verilog-cordic/instruction.md) grades a sine and cosine core after synthesis. It requires Yosys with ABC and Icarus Verilog (`iverilog` and `vvp`) on the controller's benchmark path. Use the same tool versions for gate count comparisons. The reference was tested with Yosys 0.69 and Icarus Verilog 13.0.
+
+Run `python3 -m llm_bench check verilog-cordic` to validate the grader. The [example configuration](config/verilog-cordic.toml) targets a local Qwen endpoint at `127.0.0.1:19095`. Run it with `python3 -m llm_bench run --config config/verilog-cordic.toml` for up to 240 replies, 32,768 tokens per reply and 25 minutes. The agent can run `python3 verify.py` in its workspace to check all 65,536 phases. The independent grader checks 512 phases after synthesis.
+
 | Area | Tasks |
 |---|---|
 | SQL | [Query COCO images and bounding boxes with DuckDB](tasks/duckdb-coco-query/instruction.md) |
@@ -121,7 +131,7 @@ Rules for a task:
 - `human_minutes` also sets the time limit of the agent: `human_minutes × time_factor`, at least 10 min. Set the optional `agent_minutes` when the agent needs a different base time, for example for a long build that a human does not wait for. See [the budget of a run](docs/cli.md#budget-of-a-run).
 - `outputs` is the list of answer files that the agent must make, relative to the work folder. The agent gets a message when it stops while one of them does not exist. Use `[]` when the task only changes files that exist.
 - `context_files` is the list of work folder files that the model must read and hold together to do the task (rules, code to change). Use `app.zip:path` for a member of a zip. Do not list data files that a program must process.
-- Use `images` to list paths relative to `workspace/` to attach to the initial prompt. These tasks require the Codex agent and a vision-capable endpoint. Agents without image input support skip them.
+- Use `images` to list paths relative to `workspace/` to attach to the initial prompt. These tasks require an agent with image input support and a vision-capable endpoint. Agents without image input support skip them.
 - Set `skip_reason` in `task.toml` when an external dependency makes a task temporarily unavailable. `list`, `check`, and `run` show the reason. Remove the key to re-enable the task.
 - A task has nothing that is specific to one model or one agent.
 

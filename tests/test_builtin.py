@@ -49,6 +49,32 @@ class DescribeTest(unittest.TestCase):
         self.assertEqual(builtin.describe_result("edit_file", "error: a.py is not a file"), ("error: a.py is not a file", False))
 
 
+class ImageTest(unittest.TestCase):
+    """Image path validation and history accounting."""
+
+    def test_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+            root = Path(tmp)
+            (root / "ok.png").write_bytes(b"x")
+            self.assertEqual(builtin._image_path(root, "ok.png"), (root / "ok.png").resolve())
+            for name in ("missing.png", str(root / "ok.png"), "../outside.png"):
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    builtin._image_path(root, name)
+            outside = Path(other) / "outside.png"
+            outside.write_bytes(b"x")
+            (root / "link.png").symlink_to(outside)
+            with self.assertRaises(ValueError):
+                builtin._image_path(root, "link.png")
+
+    def test_history_excludes_base64(self) -> None:
+        def message(payload: str) -> dict[str, object]:
+            return {"role": "user", "content": [
+                {"type": "text", "text": "look at this"},
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{payload}"}},
+            ]}
+        self.assertEqual(builtin.history_chars([message("AAAA")]), builtin.history_chars([message("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB")]))
+
+
 class RunTest(unittest.TestCase):
     """One agent run from the first reply to finish."""
 

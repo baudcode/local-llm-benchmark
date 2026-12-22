@@ -4,6 +4,7 @@ The agent has the tools ``bash``, ``write_file``, ``edit_file`` and ``finish``,
 and it works in one folder. Shell commands run in the harness sandbox.
 """
 
+import base64
 import json
 import math
 import re
@@ -12,7 +13,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from llm_bench.agents.base import MAX_REPLY_TOKENS, PROMPT_MARGIN_TOKENS, Limits, Progress, RunStats, outputs_note
+from llm_bench.agents.base import IMAGE_TOKENS, PROMPT_MARGIN_TOKENS, Limits, Progress, RunStats, outputs_note
 from llm_bench.models import AgentDef, ModelDef, count_tokens
 from llm_bench.sandbox import CUT_MARK, Workspace, run_bash
 
@@ -166,8 +167,18 @@ def describe_result(name: str, result: str) -> tuple[str, bool]:
 
 
 def history_chars(messages: list[dict[str, object]]) -> int:
-    """Return the size of the history as JSON characters."""
-    return sum(len(json.dumps(m)) for m in messages)
+    """Return the history size as JSON characters, excluding image base64."""
+    total = 0
+    for message in messages:
+        content = message.get("content")
+        if isinstance(content, list):
+            content = [
+                {**part, "image_url": {"url": ""}} if part.get("type") == "image_url" else part
+                for part in content
+            ]
+            message = {**message, "content": content}
+        total += len(json.dumps(message))
+    return total
 
 
 def shorten_old(messages: list[dict[str, object]], budget: int) -> None:
@@ -189,8 +200,16 @@ def drop_oldest(messages: list[dict[str, object]], budget: int) -> None:
         messages.pop(2)
         while len(messages) > 8 and messages[2].get("role") != "assistant":
             messages.pop(2)
-        if not str(messages[1]["content"]).endswith(REMOVED_NOTE):
-            messages[1]["content"] = str(messages[1]["content"]) + REMOVED_NOTE
+        content = messages[1]["content"]
+        note = REMOVED_NOTE
+        if isinstance(content, str):
+            if not content.endswith(note):
+                messages[1]["content"] = content + note
+        elif isinstance(content, list):
+            # Append the note as a text part if not already present.
+            texts = [p.get("text", "") for p in content if p.get("type") == "text"]
+            if not any(t.endswith(note) for t in texts):
+                content.append({"type": "text", "text": note})
 
 
 def fit_history(messages: list[dict[str, object]], budget: int) -> None:
@@ -208,11 +227,13 @@ def fit_history(messages: list[dict[str, object]], budget: int) -> None:
             message["content"] = content[:1200] + "\n[... removed ...]\n" + content[-1200:]
 
 
-def chat(model: ModelDef, messages: list[dict[str, object]]) -> dict[str, object]:
+def chat(model: ModelDef, messages: list[dict[str, object]], tools: list[dict[str, object]] | None = None) -> dict[str, object]:
     """Request a reply in the agent loop's Chat Completions format."""
+    if tools is None:
+        tools = TOOLS
     if model.api == "responses":
-        return responses(model, messages)
-    body = {"model": model.model_id, "messages": messages, "tools": TOOLS, "max_tokens": MAX_REPLY_TOKENS}
+        return responses(model, messages, tools)
+    body = {"model": model.model_id, "messages": messages, "tools": tools, "max_tokens": model.max_reply_tokens}
     if model.reasoning_effort:
         body["reasoning_effort"] = model.reasoning_effort
     request = urllib.request.Request(model.base_url + "/chat/completions", json.dumps(body).encode(), model.headers())
@@ -220,23 +241,41 @@ def chat(model: ModelDef, messages: list[dict[str, object]]) -> dict[str, object
         return json.load(response)
 
 
-def responses(model: ModelDef, messages: list[dict[str, object]]) -> dict[str, object]:
+def responses(model: ModelDef, messages: list[dict[str, object]], tools: list[dict[str, object]] | None = None) -> dict[str, object]:
     """Translate the local conversation to stateless Responses requests."""
+    if tools is None:
+        tools = TOOLS
     items = []
     for message in messages:
         role = message["role"]
         if role == "tool":
             items.append({"type": "function_call_output", "call_id": message["tool_call_id"], "output": message["content"]})
             continue
-        if message["content"] or role != "assistant":
-            items.append({"role": role, "content": message["content"]})
+        content = message.get("content")
+        if isinstance(content, list):
+            # Multimodal content: build a list of input items for the Responses API.
+            parts = []
+            for part in content:
+                if part.get("type") == "text":
+                    parts.append({"type": "input_text", "text": part["text"]})
+                elif part.get("type") == "image_url":
+                    # Chat Completions uses {"image_url": {"url": "..."}}, but the
+                    # Responses API expects {"image_url": "..."} as a plain string.
+                    url_obj = part.get("image_url", {})
+                    url = url_obj.get("url", "") if isinstance(url_obj, dict) else url_obj
+                    if url.startswith("data:"):
+                        parts.append({"type": "input_image", "image_url": url})
+            if parts:
+                items.append({"type": "message", "role": role, "content": parts})
+        elif content or role != "assistant":
+            items.append({"type": "message", "role": role, "content": content})
         for call in message.get("tool_calls", []):
             items.append({"type": "function_call", "call_id": call["id"], **call["function"]})
     body = {
         "model": model.model_id,
         "input": items,
-        "tools": [{"type": "function", **tool["function"], "strict": False} for tool in TOOLS],
-        "max_output_tokens": MAX_REPLY_TOKENS,
+        "tools": [{"type": "function", **tool["function"], "strict": False} for tool in tools],
+        "max_output_tokens": model.max_reply_tokens,
         "store": False,
     }
     if model.reasoning_effort:
@@ -312,7 +351,14 @@ def handle_reply(message: dict[str, object], messages: list[dict[str, object]], 
         name = call.get("function", {}).get("name", "")
         stats.tool_calls += 1
         progress.action(describe_call(name, args or {}), detail)
-        if name == "finish":
+        if space.shopping is not None:
+            finished, result = space.shopping.call(name, args) if args is not None else (False, BAD_ARGS)
+            progress.outcome(result[:150], not result.startswith("error"))
+        elif space.feedback is not None and name == "finish" and args is not None:
+            finished, result = space.feedback.submit(space.workdir, final=args.get("summary") == "final")
+            stats.finish_rejections += int(not finished)
+            progress.outcome(result[:150], finished)
+        elif name == "finish" and space.feedback is None:
             missing = space.missing_outputs()
             finished = not missing
             stats.finish_rejections += bool(missing)
@@ -323,13 +369,19 @@ def handle_reply(message: dict[str, object], messages: list[dict[str, object]], 
             stats.cut_outputs += CUT_MARK in result
             progress.outcome(*describe_result(name, result))
         messages.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": result})
+        if finished and (space.feedback is not None or space.shopping is not None):
+            break
     return finished
 
 
 def add_user_text(messages: list[dict[str, object]], text: str) -> None:
     """Add a user message, or extend the last message when it is a user message."""
     if messages[-1].get("role") == "user":
-        messages[-1]["content"] = f"{messages[-1]['content']}\n{text}"
+        content = messages[-1]["content"]
+        if isinstance(content, str):
+            messages[-1]["content"] = f"{content}\n{text}"
+        elif isinstance(content, list):
+            content.append({"type": "text", "text": text})
     else:
         messages.append({"role": "user", "content": text})
 
@@ -358,6 +410,26 @@ def budget_left(limits: Limits, stats: RunStats, seconds: float) -> str:
     return " or ".join(parts)
 
 
+def _encode_image(path: Path) -> str:
+    """Read an image file and return a data URL."""
+    data = path.read_bytes()
+    suffix = path.suffix.lower()
+    mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+            ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp"}.get(suffix, "image/png")
+    return f"data:{mime};base64,{base64.b64encode(data).decode()}"
+
+
+def _image_path(workdir: Path, name: str) -> Path:
+    """Resolve an image inside the work folder, rejecting missing and escaping paths."""
+    if not name or Path(name).is_absolute():
+        raise ValueError(f"invalid image path: {name!r}")
+    root = workdir.resolve()
+    path = (root / name).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        raise ValueError(f"image is missing or outside the work folder: {name}")
+    return path
+
+
 def budget_warning(space: Workspace, left: str) -> str:
     """Build the one-time warning that the budget is almost used."""
     files = f" The task needs these answer files: {', '.join(space.outputs)}." if space.outputs else ""
@@ -378,13 +450,34 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
         Counters of the run.
     """
     max_steps, max_minutes, max_tokens = limits.max_steps, limits.max_minutes, limits.max_tokens
-    prompt_target = limits.context_tokens - MAX_REPLY_TOKENS - PROMPT_MARGIN_TOKENS
+    image_count = len(space.images or [])
+    prompt_target = limits.context_tokens - model.max_reply_tokens - PROMPT_MARGIN_TOKENS - image_count * IMAGE_TOKENS
+    if prompt_target <= 0:
+        raise ValueError(f"insufficient context for {image_count} image(s) and one reply")
     stats = RunStats()
     start = time.time()
+    # Build the initial user message, including images when available.
+    user_text = f"Work folder: {space.workdir}\nStart with: cat INSTRUCTION.md" + outputs_note(space)
+    if space.images:
+        image_parts = [{"type": "text", "text": user_text}]
+        for name in space.images:
+            image_path = _image_path(space.workdir, name)
+            image_parts.append({
+                "type": "image_url",
+                "image_url": {"url": _encode_image(image_path)},
+            })
+        initial_user: dict[str, object] = {"role": "user", "content": image_parts}
+    else:
+        initial_user = {"role": "user", "content": user_text}
     messages: list[dict[str, object]] = [
         {"role": "system", "content": SYSTEM_PROMPT + (ENV_NOTE if space.env_dir else "")},
-        {"role": "user", "content": f"Work folder: {space.workdir}\nStart with: cat INSTRUCTION.md" + outputs_note(space)},
+        initial_user,
     ]
+    if space.shopping is not None:
+        messages = [
+            {"role": "system", "content": space.shopping.system},
+            {"role": "user", "content": (space.workdir / "INSTRUCTION.md").read_text()},
+        ]
     silent = 0
     chars_per_token = START_CHARS_PER_TOKEN
     with transcript.open("w") as log:
@@ -402,11 +495,14 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
             if left:
                 stats.budget_warning = True
                 progress.note(f"budget warning sent to the model: approximately {left} are left", warn=True)
-                add_user_text(messages, budget_warning(space, left))
+                if space.shopping is not None:
+                    add_user_text(messages, f"Warning: approximately {left} are left. Submit your offer and call finish now.")
+                else:
+                    add_user_text(messages, budget_warning(space, left))
             fit_history(messages, int(prompt_target * chars_per_token))
             sent_chars = history_chars(messages)
             try:
-                reply = chat(model, messages)
+                reply = chat(model, messages, space.shopping.tools) if space.shopping else chat(model, messages)
             except (urllib.error.URLError, TimeoutError, ValueError) as exc:
                 stats.api_errors += 1
                 detail = exc.read().decode(errors="replace")[:600] if isinstance(exc, urllib.error.HTTPError) else ""
@@ -422,8 +518,10 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
             usage = reply.get("usage") or {}
             stats.prompt_tokens += int(usage.get("prompt_tokens", 0))
             stats.max_prompt_tokens = max(stats.max_prompt_tokens, int(usage.get("prompt_tokens", 0)))
-            if int(usage.get("prompt_tokens", 0)) > 2000:
-                chars_per_token = min(chars_per_token, sent_chars / int(usage["prompt_tokens"]))
+            prompt_tokens = int(usage.get("prompt_tokens", 0))
+            text_prompt_tokens = prompt_tokens - image_count * IMAGE_TOKENS
+            if prompt_tokens > 2000 and text_prompt_tokens > 0:
+                chars_per_token = min(chars_per_token, sent_chars / text_prompt_tokens)
             stats.completion_tokens += int(usage.get("completion_tokens", 0))
             _record_timings(stats, reply.get("timings"))
             message = (reply.get("choices") or [{}])[0].get("message") or {}
@@ -446,6 +544,7 @@ class BuiltinAgent:
     """The agent of the harness."""
 
     uses_token_and_reply_limits = True
+    supports_images = True
 
     def __init__(self, definition: AgentDef) -> None:
         self.name = definition.name

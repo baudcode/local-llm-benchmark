@@ -1,0 +1,6 @@
+topic = "shopping"
+title = "64 GB RAM Upgrade for Kern K7"
+human_minutes = 10
+grade_timeout_s = 10
+outputs = ["answer.json"]
+context_files = ["answer.json"]

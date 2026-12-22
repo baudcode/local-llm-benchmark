@@ -44,6 +44,8 @@ class Grade:
     checks: dict[str, bool]
     log_tail: str
     score: int | None = None
+    points: int | None = None
+    metrics: dict | None = None
 
 
 def load_task(task_id: str) -> Task:
@@ -115,8 +117,13 @@ def grade(task: Task, workdir: Path) -> Grade:
     checks = {name: bool(value) for name, value in details.get("checks", {}).items()}
     passed = code == 0 and all(checks.values())
     score = details.get("score")
+    raw_points = details.get("points")
+    points = raw_points if type(raw_points) is int and 0 <= raw_points <= 100 else None
+    raw_metrics = details.get("metrics")
+    metrics = raw_metrics if type(raw_metrics) is dict else None
     return Grade(task=task.id, passed=passed, exit_code=code, checks=checks, log_tail=log[-3000:],
-                 score=score if passed and type(score) is int and score >= 0 else None)
+                 score=score if passed and type(score) is int and score >= 0 else None,
+                 points=points, metrics=metrics)
 
 
 def _run_grader(cmd: list[str], env: dict[str, str], timeout_s: int) -> tuple[int, str]:

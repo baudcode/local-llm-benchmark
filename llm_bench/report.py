@@ -10,7 +10,7 @@ from llm_bench.tasks import load_task, task_ids
 MAX_MINUTES_NOTE = "the time column shows the time used of the time limit of the run. By default the time limit of a task is its human time, at least 10 min. Runs from before the task time limits had 20 min and 80 replies unless the run command changed it"
 HEADER_NOTE = (
     "The Agent column is the agent program and its version; `builtin` is `llm_bench/agents/builtin.py`. The column Finish refused counts the times "
-    "the agent got the message that an answer file was missing; +warn means the model got the budget warning. Cut outputs counts the tool outputs "
+    "the agent tried to finish with missing files or failed public checks. +warn means the model got the budget warning. Cut outputs counts the tool outputs "
     "that the agent shortened. INVALID rows do not measure the model and are not in the totals."
 )
 
@@ -42,6 +42,8 @@ def _record_row(rec: dict[str, object]) -> str:
     limit = rec.get("time_limit_minutes")
     minutes = f"{stats['seconds'] / 60:.1f} of {limit:g} min" if limit else f"{stats['seconds'] / 60:.1f} min"
     result = "INVALID" if rec.get("invalid") else "PASS" if rec["passed"] else "fail"
+    if "points" in rec:
+        result += " " + str(rec["points"]) + "/100"
     helped = f"{stats.get('finish_rejections', 0)}{' +warn' if stats.get('budget_warning') else ''}"
     agent = f"{agent_of(rec)} v{rec.get('agent_version', 1)}"
     return (
@@ -68,6 +70,87 @@ def _topic_rows(records: list[dict[str, object]]) -> list[str]:
         group = [rec for rec in valid if (rec["topic"], agent_of(rec)) == (topic, agent)]
         rows.append(f"| {topic} | {agent} | {sum(rec['passed'] for rec in group)} | {len(group)} |")
     return rows
+
+
+def tier_rows(records):
+    from collections import defaultdict
+
+    def fmt(v, d="—"):
+        return d if v is None else str(v)
+
+    def tier_label(solved_at, subs):
+        if solved_at is None:
+            return "Unsubmitted" if subs is None or subs == 0 else "Unresolved"
+        return {1: "Initial", 2: "First repair"}.get(solved_at, "Later" if solved_at >= 3 else "Unresolved")
+
+    valid = []
+    for rec in records:
+        if rec.get("invalid"):
+            continue
+        tiers = (rec.get("metrics") or {}).get("tiers")
+        if tiers:
+            valid.append((rec, tiers))
+    if not valid:
+        return []
+
+    lines = [
+        "## Regex feedback",
+        "",
+        "| Task | Run (stamp) | Initial | First repair | Best | Final | Change | Lost | Regressions | Submissions | First pass (s) | Solve tier |",
+        "|------|-------------|---------|--------------|------|-------|--------|------|-------------|-------------|----------------|------------|"
+    ]
+
+    groups = defaultdict(list)
+    for rec, t in valid:
+        task = rec.get("task", "—")
+        agent = rec.get("agent_name", "—")
+        batch = rec.get("batch", "—")
+        stamp = rec["stamp"]
+        sa = t.get("solved_at")
+        subs = t.get("submissions")
+        tier = "Final only" if rec.get("passed") and sa is None else tier_label(sa, subs)
+        fps = t.get("first_pass_s")
+        if fps is not None:
+            fps = round(fps, 1)
+        lines.append(
+            f"| {task} | {stamp} | {fmt(t.get('initial'))} | {fmt(t.get('first_repair'))} "
+            f"| {fmt(t.get('best'))} | {fmt(t.get('final'))} | {fmt(t.get('improvement'))} "
+            f"| {fmt(t.get('lost'))} | {fmt(t.get('regressions'))} | {fmt(subs)} "
+            f"| {fmt(fps)} | {tier} |"
+        )
+        groups[(batch, agent)].append((task, t, tier))
+
+    lines.append("")
+    lines.append("| Batch | Agent | Runs | Mean Final | Initial | First repair | Later | Unresolved | Unsubmitted | Final only | First repair reached | Later reached |")
+    lines.append("|-------|-------|------|------------|---------|--------------|-------|------------|-------------|------------|---------------------|---------------|")
+
+    for (batch, agent), entries in sorted(groups.items()):
+        n = len(entries)
+
+        by_task = defaultdict(list)
+        for task, t, tier in entries:
+            if t.get("final") is not None:
+                by_task[task].append(t["final"])
+        task_means = [sum(vals) / len(vals) for vals in by_task.values()]
+        mean_final = fmt(round(sum(task_means) / len(task_means), 2)) if task_means else "—"
+
+        tier_counts = defaultdict(int)
+        for e in entries:
+            tier_counts[e[2]] += 1
+
+        final_only = tier_counts['Final only']
+        fr_reached = sum(1 for e in entries if (e[1].get("submissions") or 0) >= 2)
+        later_reached = sum(1 for e in entries if (e[1].get("submissions") or 0) >= 3)
+
+        lines.append(
+            f"| {batch} | {agent} | {n} | {mean_final} "
+            f"| {tier_counts['Initial']} | {tier_counts['First repair']} "
+            f"| {tier_counts['Later']} | {tier_counts['Unresolved']} | {tier_counts['Unsubmitted']} "
+            f"| {final_only} | {fr_reached}/{n} | {later_reached}/{n} |"
+        )
+
+    lines.append("")
+    return lines
 
 
 def report(model: str) -> Path:
@@ -115,6 +198,7 @@ def report(model: str) -> Path:
             for rec in scored
         ]
         lines.append("")
+    lines += tier_rows(records)
     if skipped:
         for unavailable, heading in ((False, "Tasks that do not fit this model"), (True, "Tasks skipped for availability")):
             notes = [f"- `{task}` ({agent}): {rec['skipped']}" for (task, agent), rec in skipped.items() if (rec.get("skip_kind") == "unavailable") == unavailable]

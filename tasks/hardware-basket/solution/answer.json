@@ -1,0 +1,26 @@
+{
+  "history": [
+    {
+      "offer": {
+        "urls": [
+          "https://store.test/item/elbe/base",
+          "https://store.test/item/hafen/ram",
+          "https://store.test/item/hafen/ssd",
+          "https://store.test/item/hafen/gpu"
+        ],
+        "subtotal_cents": 73000,
+        "shipping_cents": 3500,
+        "total_cents": 76500
+      },
+      "visited": [
+        "https://store.test/item/elbe/base",
+        "https://store.test/item/hafen/ram",
+        "https://store.test/item/hafen/ssd",
+        "https://store.test/item/hafen/gpu",
+        "https://store.test/seller/elbe",
+        "https://store.test/seller/hafen"
+      ],
+      "searches": 1
+    }
+  ]
+}

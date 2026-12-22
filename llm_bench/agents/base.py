@@ -7,7 +7,6 @@ from typing import Protocol
 from llm_bench.models import ModelDef
 from llm_bench.sandbox import Workspace
 
-MAX_REPLY_TOKENS = 8192
 PROMPT_MARGIN_TOKENS = 2500
 
 
@@ -30,6 +29,10 @@ class RunStats:
     prefill_ms: float = 0.0
     decode_tokens: float = 0.0
     decode_ms: float = 0.0
+
+
+# Approximate per-image token reserve; image base64 is not counted as text.
+IMAGE_TOKENS = 1000
 
 
 @dataclass(frozen=True)
