@@ -59,6 +59,13 @@ class LeaderboardTest(unittest.TestCase):
         self.assertIn("| `t1` | config | PASS | 1 of 1 | 60 | 4 |", page)
         self.assertIn("| `t2` | sql | fail | 0 of 1 | 30 | 4 |", page)
         self.assertIn("../../config/m.toml", page)
+        self.assertNotIn("127.0.0.1", page)
+
+    def test_private_skip_reason_blocks_page(self):
+        skip = {"task": "t2", "skipped": "/home/example/data missing", "skip_kind": "unavailable"}
+        with self.assertRaisesRegex(DefinitionError, "Privacy check failed"):
+            self.publish("m", record("t1"), skip)
+        self.assertFalse((paths.RESULT_PAGES / "m.md").exists())
 
     def test_task_without_valid_run_counts_as_zero(self) -> None:
         skip = {"task": "t2", "topic": "sql", "model": "m", "stamp": "20261205-120001", "skipped": "needs 9 tokens, the model has 8", "agent_name": "codex"}
