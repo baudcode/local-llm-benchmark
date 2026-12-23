@@ -1,0 +1,42 @@
+# Adapted saved server settings. Set model_dir for your local installation.
+network:
+  host: 127.0.0.1
+  port: 19132
+  disable_auth: true
+  allowed_origins: []
+  disable_fetch_requests: true
+logging:
+  log_job_text: false
+model:
+  model_dir: ./models
+  model_name: Muse-Glimmer-1.5-30B-exl3-6.0bpw
+  backend: exllamav3
+  max_seq_len: 262144
+  cache_size: 1048576
+  cache_mode: Q8
+  chunk_size: 4096
+  warmup: true
+  max_batch_size: 6
+  autosplit_reserve: [1024]
+  vision: true
+  vision_offload: true
+  template_vars_default:
+    reasoning_effort: low
+draft_model:
+  draft_mode: disabled
+  draft_model_dir: ./draft-models
+  draft_model_name: Muse-Glimmer-1.5-30B-assistant-exl3-6.0bpw
+  draft_num_tokens: 15
+  draft_cache_mode: FP16
+sampling:
+  temperature: {override: 1.0, force: false}
+  top_p: {override: 0.95, force: false}
+  top_k: {override: 64, force: false}
+  min_p: {override: 0.0, force: false}
+  presence_penalty: {override: 0.0, force: false}
+  repetition_penalty: {override: 1.0, force: false}
+  frequency_penalty: {override: 0.0, force: false}
+memory:
+  sysmem_recurrent_cache: 4096
+  sysmem_kv_cache: 4096
+  sysmem_multimodal_cache: 1024

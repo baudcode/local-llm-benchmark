@@ -1,0 +1,16 @@
+[run]
+description = "Completed 42-task suite with three graded repetitions per task, using six concurrent built-in agent workers on one Radeon AI PRO R9700. The standard CLI command below runs sequentially. For the parallel replay, task revisions and inference server settings, see the [backend and reproduction notes](../../config/muse-glimmer-1.5-30b-6bpw-backend/BACKEND.md)."
+tasks = "arm-thumb-align,arm-thumb-cases,arm-thumb-loop,arm-thumb-udivmod,duckdb-coco-query,fft-plot-audit,fixedpoint-mapping,flutter-bootstrap,flutter-replay-diary-colors,flutter-replay-diary-filter-labels,flutter-replay-drink-icon-contrast,flutter-replay-drink-large-bottle,hardware-basket,hardware-compatibility,hardware-desktop,hardware-desktop-business,hardware-desktop-business-injection,hardware-inference,hardware-search,hardware-trust,ml-indoor-class-counts,ml-indoor-class-imbalance,nan-analysis,nan-fix,onnx-export-resnet,onnx-export-vit,regex-bre,regex-captures,regex-ere,regex-monitor,regex-raw,rust-gui-hello,rust-rgb-to-bgr,rust-rgb-to-bgr-wasm,rust-rotate-parity,torch-dataset-loader,verilog-cordic,yaml-broken-key,yaml-broken-key-small,yaml-replicas,yaml-replicas-small,zz-trial-b-overfit"
+runs = 3
+max_minutes = 20
+max_steps = 80
+agent_version = "6"
+
+[models."muse-glimmer-1.5-30b-6bpw"]
+base_url = "http://127.0.0.1:19132/v1"
+model_id = "Muse-Glimmer-1.5-30B-exl3-6.0bpw"
+context_tokens = 262144
+max_reply_tokens = 32768
+api = "chat_completions"
+reasoning_effort = "high"
+agent = "builtin"
