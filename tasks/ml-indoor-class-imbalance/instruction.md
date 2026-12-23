@@ -1,12 +1,15 @@
 # Class distribution of a detection dataset
 
-Download the dataset from
+Download the dataset and write the answer, yes or no, if this dataset has class distribution issues.
 
-https://zenodo.org/records/2654485/files/Indoor%20Object%20Detection%20Dataset.zip
+Download URL:
 
-and write the answer, yes or no, if this dataset has class distribution issues.
+https://zenodo.org/api/records/2654485/files/Indoor%20Object%20Detection%20Dataset.zip/content
+
+Alternate download URL: https://zenodo.org/records/2654485/files/Indoor%20Object%20Detection%20Dataset.zip?download=1
 
 The download is 411 MB. Its MD5 checksum is `a6c008910749bc9392df6a3f049de29a`.
+Large downloads may take several minutes. Allow at least 300 seconds for the download command (set `timeout_s` on the bash tool if available), and resume a partial download if interrupted.
 
 ## Rule
 
