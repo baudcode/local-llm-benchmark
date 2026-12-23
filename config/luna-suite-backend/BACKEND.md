@@ -20,3 +20,17 @@ python3 -m llm_bench publish --config config/luna-suite.toml
 The [parallel launcher](run-parallel.py) adapts the existing Muse Glimmer launcher to the Codex agent and uses two workers. It submits one attempt of each available task in turn for three rounds and retains the harness's grading, limits, and consecutive-invalid stop rule. It resumes a matching batch from the existing result records.
 
 The original batch stopped during preparation of a Flutter attempt because the temporary filesystem's user quota was exhausted by grader environments. Seven earlier attempts had already been graded and were preserved. The checkout was moved to a disk-backed filesystem, all 42 grader checks were repeated successfully, and the remaining 95 attempts were completed under the original batch identifier `20261223-173318`. The failed cache preparation produced no graded record.
+
+## Verify the published result
+
+The [sanitized recorded results](recorded-results.jsonl) contain per-attempt grader checks, agent counters, batch identifiers and settings digests. They omit raw transcripts, grader logs, work directory paths and credentials. The [shopping experiment](../luna-builtin-shopping-backend/BACKEND.md) provides the corresponding eight-task records.
+
+To regenerate both published pages from the recorded metrics, use a fresh checkout containing the result configs and the subscription-login compatibility change from PR #29. This does not require a model request or the historical agent executable.
+
+```sh
+mkdir -p runs/luna-suite runs/luna-builtin-shopping
+cp config/luna-suite-backend/recorded-results.jsonl runs/luna-suite/results.jsonl
+cp config/luna-builtin-shopping-backend/recorded-results.jsonl runs/luna-builtin-shopping/results.jsonl
+python3 -m llm_bench publish --config config/luna-suite.toml --batch 20261223-173318
+python3 -m llm_bench publish --config config/luna-builtin-shopping.toml --batch 20261223-193328
+```
