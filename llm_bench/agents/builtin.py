@@ -245,8 +245,12 @@ def responses(model: ModelDef, messages: list[dict[str, object]], tools: list[di
     if tools is None:
         tools = TOOLS
     items = []
+    instructions = []
     for message in messages:
         role = message["role"]
+        if model.codex_login and role == "system":
+            instructions.append(str(message["content"]))
+            continue
         if role == "tool":
             items.append({"type": "function_call_output", "call_id": message["tool_call_id"], "output": message["content"]})
             continue
@@ -279,7 +283,10 @@ def responses(model: ModelDef, messages: list[dict[str, object]], tools: list[di
     }
     if model.reasoning_effort:
         body["reasoning"] = {"effort": model.reasoning_effort}
-    reply = request_reply(model.base_url + "/responses", body, model.headers(), deadline=deadline, on_delta=on_delta, responses=True)
+    if model.codex_login:
+        body["instructions"] = "\n\n".join(instructions) or "Follow the user instructions."
+    reply = request_reply(model.base_url + "/responses", body, model.headers(), deadline=deadline,
+                          on_delta=on_delta, responses=True, require_stream=bool(model.codex_login))
     if not isinstance(reply, dict) or reply.get("error") or not isinstance(reply.get("output"), list):
         raise ValueError("the endpoint returned an invalid Responses result")
     calls = []

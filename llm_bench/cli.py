@@ -79,8 +79,8 @@ def select(definitions: Definitions, model_name: str, agent_name: str, context_t
     """Resolve the model and the agent of a command from the definition file."""
     model = definitions.model(model_name)
     agent = definitions.agent(agent_name or model.agent)
-    if model.codex_login and agent.kind != "codex":
-        raise DefinitionError(f"model {model.name} uses a Codex login, which works only with an agent of the kind codex")
+    if model.codex_login and agent.kind != "codex" and model.api != "responses":
+        raise DefinitionError(f"model {model.name} uses a Codex login, which requires the Responses API for the built-in agent")
     if model.llama and context_tokens is not None:
         model = replace(model, llama=replace(model.llama, context_tokens=context_tokens))
     return model, get_agent(agent)

@@ -7,7 +7,7 @@
 #   context_tokens  managed context override, or known context size of an external endpoint
 #   agent           default agent of the model; default: "builtin"
 #   reasoning_effort  reasoning level that the model gets, for example "low" or "high"; default: the default of the model
-#   codex_login     Codex home with a ChatGPT login, in place of base_url; only for the agent `codex`
+#   codex_login     Codex home with a ChatGPT login, in place of base_url; builtin requires api = "responses"
 #   build           managed llama.cpp build name, in place of base_url; see docs/cli.md#managed-remote-llamacpp
 
 [llama_defaults]
@@ -91,6 +91,14 @@ model_id = "gpt-6.2-astra"
 context_tokens = 272000
 agent = "codex"
 # reasoning_effort = "low"
+
+[models.luna-6]
+codex_login = "~/.codex"
+model_id = "gpt-6-luna"
+context_tokens = 272000
+api = "responses"
+agent = "builtin"
+reasoning_effort = "medium"
 
 # The agents `builtin` and `codex` exist without a table. Set `command` to pin the Codex program:
 # a shell wrapper on PATH can add tools and thus change the agent.
