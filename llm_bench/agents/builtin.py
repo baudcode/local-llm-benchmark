@@ -10,14 +10,14 @@ import math
 import re
 import time
 import urllib.error
-import urllib.request
 from pathlib import Path
 
 from llm_bench.agents.base import IMAGE_TOKENS, PROMPT_MARGIN_TOKENS, Limits, Progress, RunStats, outputs_note
+from llm_bench.agents.streaming import Delta, TaskDeadline, request_reply
 from llm_bench.models import AgentDef, ModelDef, count_tokens
 from llm_bench.sandbox import CUT_MARK, Workspace, run_bash
 
-AGENT_VERSION = 6
+AGENT_VERSION = 7
 WARN_REPLIES_LEFT = 10
 WARN_SECONDS_LEFT = 180
 START_CHARS_PER_TOKEN = 2.5
@@ -226,21 +226,21 @@ def fit_history(messages: list[dict[str, object]], budget: int) -> None:
             message["content"] = content[:1200] + "\n[... removed ...]\n" + content[-1200:]
 
 
-def chat(model: ModelDef, messages: list[dict[str, object]], tools: list[dict[str, object]] | None = None) -> dict[str, object]:
+def chat(model: ModelDef, messages: list[dict[str, object]], tools: list[dict[str, object]] | None = None, *,
+         deadline: float | None = None, on_delta: Delta | None = None) -> dict[str, object]:
     """Request a reply in the agent loop's Chat Completions format."""
     if tools is None:
         tools = TOOLS
     if model.api == "responses":
-        return responses(model, messages, tools)
+        return responses(model, messages, tools, deadline=deadline, on_delta=on_delta)
     body = {"model": model.model_id, "messages": messages, "tools": tools, "max_tokens": model.max_reply_tokens}
     if model.reasoning_effort:
         body["reasoning_effort"] = model.reasoning_effort
-    request = urllib.request.Request(model.base_url + "/chat/completions", json.dumps(body).encode(), model.headers())
-    with urllib.request.urlopen(request, timeout=900) as response:
-        return json.load(response)
+    return request_reply(model.base_url + "/chat/completions", body, model.headers(), deadline=deadline, on_delta=on_delta)
 
 
-def responses(model: ModelDef, messages: list[dict[str, object]], tools: list[dict[str, object]] | None = None) -> dict[str, object]:
+def responses(model: ModelDef, messages: list[dict[str, object]], tools: list[dict[str, object]] | None = None, *,
+              deadline: float | None = None, on_delta: Delta | None = None) -> dict[str, object]:
     """Translate the local conversation to stateless Responses requests."""
     if tools is None:
         tools = TOOLS
@@ -279,9 +279,7 @@ def responses(model: ModelDef, messages: list[dict[str, object]], tools: list[di
     }
     if model.reasoning_effort:
         body["reasoning"] = {"effort": model.reasoning_effort}
-    request = urllib.request.Request(model.base_url + "/responses", json.dumps(body).encode(), model.headers())
-    with urllib.request.urlopen(request, timeout=900) as response:
-        reply = json.load(response)
+    reply = request_reply(model.base_url + "/responses", body, model.headers(), deadline=deadline, on_delta=on_delta, responses=True)
     if not isinstance(reply, dict) or reply.get("error") or not isinstance(reply.get("output"), list):
         raise ValueError("the endpoint returned an invalid Responses result")
     calls = []
@@ -430,7 +428,8 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
     if prompt_target <= 0:
         raise ValueError(f"insufficient context for {image_count} image(s) and one reply")
     stats = RunStats()
-    start = time.time()
+    start = time.monotonic()
+    deadline = start + max_minutes * 60
     # Build the initial user message, including images when available.
     user_text = f"Work folder: {space.workdir}\nStart with: cat INSTRUCTION.md" + outputs_note(space)
     if space.images:
@@ -460,10 +459,10 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
             if stats.steps >= max_steps:
                 stats.stop_reason = "max_steps"
                 break
-            if time.time() - start > max_minutes * 60:
+            if time.monotonic() >= deadline:
                 stats.stop_reason = "time_limit"
                 break
-            low = max_steps - stats.steps <= WARN_REPLIES_LEFT or max_minutes * 60 - (time.time() - start) <= WARN_SECONDS_LEFT
+            low = max_steps - stats.steps <= WARN_REPLIES_LEFT or deadline - time.monotonic() <= WARN_SECONDS_LEFT
             if low and not stats.budget_warning:
                 stats.budget_warning = True
                 progress.note(f"budget warning sent to the model: approximately {max_steps - stats.steps} replies or 3 minutes are left", warn=True)
@@ -473,19 +472,53 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
                     add_user_text(messages, budget_warning(space, max_steps - stats.steps))
             fit_history(messages, int(prompt_target * chars_per_token))
             sent_chars = history_chars(messages)
+            # Keep partial streamed output visible even if the request times out.
+            pending_kind = ""
+            pending_text = ""
+            received_delta = False
+            last_update = time.monotonic()
+
+            def flush_delta() -> None:
+                nonlocal pending_text, last_update
+                if pending_text:
+                    log.write(json.dumps({"stream": pending_kind, "reply": stats.steps + 1, "delta": pending_text}) + "\n")
+                    log.flush()
+                    progress.note(f"{pending_kind}: {pending_text}")
+                    pending_text = ""
+                    last_update = time.monotonic()
+
+            def on_delta(kind: str, text: str) -> None:
+                nonlocal pending_kind, pending_text, received_delta
+                received_delta = True
+                if pending_kind != kind:
+                    flush_delta()
+                    pending_kind = kind
+                pending_text += text
+                if len(pending_text) >= 160 or time.monotonic() - last_update >= 2:
+                    flush_delta()
+
             try:
-                reply = chat(model, messages, space.shopping.tools) if space.shopping else chat(model, messages)
-            except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+                tools = space.shopping.tools if space.shopping else None
+                reply = chat(model, messages, tools, deadline=deadline, on_delta=on_delta)
+            except TaskDeadline:
+                stats.partial_reply = received_delta
+                stats.stop_reason = "time_limit"
+                break
+            except (OSError, ValueError) as exc:
+                flush_delta()
                 stats.api_errors += 1
                 detail = exc.read().decode(errors="replace")[:600] if isinstance(exc, urllib.error.HTTPError) else ""
                 log.write(json.dumps({"api_error": str(exc)[:300], "detail": detail}) + "\n")
+                log.flush()
                 progress.note(f"endpoint error {stats.api_errors} of 5: {str(exc)[:200]}", warn=True)
                 if stats.api_errors > 4:
                     stats.stop_reason = "api_error"
                     break
                 chars_per_token *= 0.7
-                time.sleep(3)
+                time.sleep(max(0, min(3, deadline - time.monotonic())))
                 continue
+            finally:
+                flush_delta()
             stats.steps += 1
             usage = reply.get("usage") or {}
             stats.prompt_tokens += int(usage.get("prompt_tokens", 0))
@@ -508,7 +541,7 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
             if silent >= 3:
                 stats.stop_reason = "no_tool_calls"
                 break
-    stats.seconds = round(time.time() - start, 1)
+    stats.seconds = round(time.monotonic() - start, 1)
     return stats
 
 
@@ -532,7 +565,7 @@ class BuiltinAgent:
         """Check that the endpoint answers a tool-call request with a tool call."""
         ask = [{"role": "user", "content": "Call the bash tool with the command: echo ok"}]
         try:
-            reply = chat(model, ask)
+            reply = chat(model, ask, deadline=time.monotonic() + 900, on_delta=lambda *_: None)
         except (OSError, ValueError) as exc:
             return [f"endpoint: {exc}"]
         if ((reply.get("choices") or [{}])[0].get("message") or {}).get("tool_calls"):
