@@ -1,0 +1,16 @@
+[run]
+description = "Selective extended-time recovery of the original 42-task suite. The 46 original failures were retried with a 100-minute time limit, retaining the 80-reply limit and six concurrent workers. The combined score retains the original passes and the original failures for two invalid retries. This config records the exact retry workload, including repeated task IDs."
+tasks = "arm-thumb-cases,arm-thumb-loop,arm-thumb-udivmod,fft-plot-audit,fixedpoint-mapping,flutter-bootstrap,flutter-replay-diary-colors,flutter-replay-diary-filter-labels,flutter-replay-drink-icon-contrast,flutter-replay-drink-large-bottle,ml-indoor-class-counts,nan-analysis,regex-ere,rust-gui-hello,rust-rgb-to-bgr-wasm,rust-rotate-parity,yaml-broken-key,yaml-broken-key-small,yaml-replicas,yaml-replicas-small,arm-thumb-cases,arm-thumb-loop,arm-thumb-udivmod,fft-plot-audit,fixedpoint-mapping,flutter-replay-diary-colors,flutter-replay-diary-filter-labels,flutter-replay-drink-icon-contrast,ml-indoor-class-counts,regex-ere,rust-rgb-to-bgr-wasm,rust-rotate-parity,yaml-broken-key,yaml-broken-key-small,yaml-replicas,yaml-replicas-small,arm-thumb-cases,arm-thumb-loop,arm-thumb-udivmod,fixedpoint-mapping,flutter-replay-diary-colors,flutter-replay-diary-filter-labels,flutter-replay-drink-icon-contrast,regex-ere,rust-rgb-to-bgr-wasm,rust-rotate-parity"
+runs = 1
+max_minutes = 100
+max_steps = 80
+agent_version = "6"
+
+[models."muse-glimmer-1.5-30b-6bpw-100min-retries"]
+base_url = "http://127.0.0.1:19132/v1"
+model_id = "Muse-Glimmer-1.5-30B-exl3-6.0bpw"
+context_tokens = 262144
+max_reply_tokens = 32768
+api = "chat_completions"
+reasoning_effort = "high"
+agent = "builtin"
