@@ -465,7 +465,7 @@ A model with `codex_login` uses the ChatGPT login of a local Codex, without an A
 codex_login = "~/.codex"          # Codex home that has the login
 model_id = "gpt-6.2-astra"        # model name of Codex
 context_tokens = 272000           # necessary
-agent = "codex"                   # necessary: only Codex can use this login
+agent = "codex"                   # use Codex CLI
 reasoning_effort = "low"          # optional
 ```
 
@@ -473,9 +473,15 @@ reasoning_effort = "low"          # optional
 llm-bench run nan-fix --model astra-6-2
 ```
 
+For the built-in agent, set `agent = "builtin"` and `api = "responses"` in the model definition. The catalog includes `luna-6` with these settings. The subscription endpoint requires streamed Responses requests.
+
+```sh
+llm-bench run hardware-search --model luna-6
+```
+
 How it works:
 
-- The harness starts a local proxy on `127.0.0.1` for the time of the command. Codex in the sandbox sends its requests to the proxy with no credentials. The proxy adds the login and sends the request to the ChatGPT backend of Codex.
+- The harness starts a local proxy on `127.0.0.1` for the time of the command. The agent sends its requests to the proxy with no credentials. The proxy adds the login and sends the request to the ChatGPT backend of Codex.
 - The login stays out of the sandbox. The agent cannot read `~/.codex`, and the Codex home of the run has no login.
 - The proxy reads `auth.json` for each request and never writes it. It does not renew the login. If the login is expired, the command stops and tells you to start `codex` one time.
 - The proxy accepts only `POST /v1/responses` below a random path that changes with each command.
@@ -484,7 +490,7 @@ Rules and limits:
 
 - Do not use a dot in the table name (`[models.astra-6.2]` is a nested table in TOML). Use `astra-6-2`.
 - `reasoning_effort` accepts the levels of the model. For `gpt-6.2-sol` and `gpt-6.2-astra` these are `low`, `medium`, `high`, `xhigh`, `max` and `ultra`. No level turns reasoning off.
-- The endpoint has no tokenizer, so the context table uses the estimate of 3 characters for each token. The agent overhead is exact; Codex reports it.
+- The endpoint has no tokenizer, so the context table uses the estimate of 3 characters for each token. Codex reports exact agent overhead. The built-in agent estimates it.
 - The runs use the limits of the ChatGPT plan.
 - A second login, for example in `~/.codex-personal`, works with a second model table.
 

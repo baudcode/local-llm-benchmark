@@ -23,7 +23,7 @@ def chunk(delta, finish=None):
 
 
 class StreamingTest(unittest.TestCase):
-    def endpoint(self, frames, delay=0, stall=0, reject_usage=False):
+    def endpoint(self, frames, delay=0, stall=0, reject_usage=False, content_type=True):
         requests = []
 
         class Handler(BaseHTTPRequestHandler):
@@ -35,7 +35,8 @@ class StreamingTest(unittest.TestCase):
                     self.wfile.write(b'{"error":"stream_options is unsupported"}')
                     return
                 self.send_response(200)
-                self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+                if content_type:
+                    self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
                 self.end_headers()
                 try:
                     for frame in frames:
@@ -104,6 +105,20 @@ class StreamingTest(unittest.TestCase):
         self.assertEqual(reply['usage'], {'prompt_tokens': 10, 'completion_tokens': 20})
         self.assertEqual(reply['choices'][0]['message']['tool_calls'][0]['id'], 'c1')
         self.assertIn(('reasoning_content', 'reason'), deltas)
+
+    def test_codex_login_requires_stream_and_instructions_without_progress_callback(self):
+        final = {"output": [{"type": "function_call", "call_id": "c1", "name": "finish", "arguments": "{}"}],
+                 "usage": {"input_tokens": 10, "output_tokens": 20}}
+        model, requests = self.endpoint([{"type": "response.completed", "response": final}], content_type=False)
+        model = dataclasses.replace(model, api="responses", codex_login="~/.codex")
+        messages = [{"role": "system", "content": "Use tools."},
+                    {"role": "user", "content": "Finish."}]
+        reply = builtin.chat(model, messages)
+        self.assertTrue(requests[0]["stream"])
+        self.assertEqual(requests[0]["instructions"], "Use tools.")
+        self.assertEqual([item["role"] for item in requests[0]["input"]], ["user"])
+        self.assertEqual(reply["usage"], {"prompt_tokens": 10, "completion_tokens": 20})
+        self.assertEqual(reply["choices"][0]["message"]["tool_calls"][0]["id"], "c1")
 
     def test_task_deadline_interrupts_silent_stream_and_keeps_partial_reasoning(self):
         model, _ = self.endpoint([chunk({'reasoning_content': 'ongoing reasoning'})], stall=2)

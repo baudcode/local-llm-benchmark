@@ -125,18 +125,21 @@ def _responses_stream(events: Iterator[dict | str], on_delta: Delta) -> dict:
 
 
 def request_reply(url: str, body: dict, headers: dict, *, deadline: float | None = None,
-                  on_delta: Delta | None = None, responses: bool = False) -> dict:
+                  on_delta: Delta | None = None, responses: bool = False, require_stream: bool = False) -> dict:
     """Read an SSE reply when requested, falling back to ordinary JSON when returned.
 
     The socket timeout limits inactivity, while the independent deadline also
     interrupts a continuously active or silent stream when the task runs out of time.
+    Use require_stream for endpoints that mandate SSE but omit its content type.
     """
+    if require_stream:
+        on_delta = on_delta or (lambda *_: None)
     if on_delta is not None:
         body = body | {"stream": True}
         if not responses:
             body["stream_options"] = {"include_usage": True}
     try:
-        return _read_reply(url, body, headers, deadline, on_delta, responses)
+        return _read_reply(url, body, headers, deadline, on_delta, responses, require_stream)
     except urllib.error.HTTPError as exc:
         if on_delta is None or exc.code not in (400, 422):
             raise
@@ -146,12 +149,12 @@ def request_reply(url: str, body: dict, headers: dict, *, deadline: float | None
             # Some OpenAI-compatible servers stream deltas but reject this
             # optional usage setting. Request the same stream without it.
             body.pop("stream_options")
-            return _read_reply(url, body, headers, deadline, on_delta, responses)
+            return _read_reply(url, body, headers, deadline, on_delta, responses, require_stream)
         raise ValueError(f"HTTP {exc.code}: {detail[:600]}") from exc
 
 
 def _read_reply(url: str, body: dict, headers: dict, deadline: float | None,
-                on_delta: Delta | None, responses: bool) -> dict:
+                on_delta: Delta | None, responses: bool, require_stream: bool) -> dict:
     request = urllib.request.Request(url, json.dumps(body).encode(), headers)
     try:
         with urllib.request.urlopen(request, timeout=min(IDLE_TIMEOUT_S, remaining_time(deadline))) as response:
@@ -161,7 +164,7 @@ def _read_reply(url: str, body: dict, headers: dict, deadline: float | None,
                 timer.daemon = True
                 timer.start()
             try:
-                if on_delta is not None and response.headers.get_content_type() == "text/event-stream":
+                if on_delta is not None and (require_stream or response.headers.get_content_type() == "text/event-stream"):
                     events = sse_events(response, deadline)
                     reply = _responses_stream(events, on_delta) if responses else _chat_stream(events, on_delta)
                 else:
