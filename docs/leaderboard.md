@@ -9,8 +9,10 @@ Configurations are ranked by score. Ties are ordered by config name. Compare sco
 | 1 | [`sol-6-2-codex-2026-12-05`](../config/sol-6-2-codex-2026-12-05.toml) | `gpt-6.2-sol` | codex v0.173.0 | default | 100% | 22 of 22 | 0 | 0 of 22 | 21.2 min | 4,122,485 | 32,679 | 25.7 | — | — | 2026-12-05 \* | [results](results/sol-6-2-codex-2026-12-05.md) |
 | 2 | [`fastest-first`](../config/fastest-first.toml) | `sc_4.12bpw` | builtin v6 | high | 93% | 117 of 126 | 0 | 0 of 42 | 283.8 min | 44,498,467 | 2,105,062 | 41.2 | 60.6 | 1,140.5 | 2026-12-22 | [results](results/fastest-first.md) |
 | 3 | [`muse-glimmer-1.5-30b-6bpw-100min-retries`](../config/muse-glimmer-1.5-30b-6bpw-100min-retries.toml) | `Muse-Glimmer-1.5-30B-exl3-6.0bpw` | builtin v6 | high | 90% | 113 of 126 | 2 | 0 of 42 | 702.1 min | 42,516,961 | 1,760,790 | 13.8 | 16.8 | 595.8 | 2026-12-23 | [results](results/muse-glimmer-1.5-30b-6bpw-100min-retries.md) |
-| 4 | [`muse-glimmer-1.5-30b-6bpw`](../config/muse-glimmer-1.5-30b-6bpw.toml) | `Muse-Glimmer-1.5-30B-exl3-6.0bpw` | builtin v6 | high | 63% | 80 of 126 | 0 | 0 of 42 | 479.8 min | 30,172,893 | 1,144,603 | 13.3 | 16.3 | 544.6 | 2026-12-23 | [results](results/muse-glimmer-1.5-30b-6bpw.md) |
-| 5 | [`tsundere-12b-portable`](../config/tsundere-12b-portable.toml) | `tsundere-12b` | builtin v6 | default | 0% | 0 of 1 | 0 | 0 of 1 | 24.3 min | 136,713 | 34,895 | 23.9 | — | — | 2026-12-06 | [results](results/tsundere-12b-portable.md) |
+| 4 | [`luna-suite`](../config/luna-suite.toml) | `gpt-6-luna` | codex v0.179.0 | medium | 73% | 74 of 102 | 0 | 8 of 42 | 24.5 min | 10,602,082 | 152,487 | 34.6 | — | — | 2026-12-23 | [results](results/luna-suite.md) |
+| 5 | [`muse-glimmer-1.5-30b-6bpw`](../config/muse-glimmer-1.5-30b-6bpw.toml) | `Muse-Glimmer-1.5-30B-exl3-6.0bpw` | builtin v6 | high | 63% | 80 of 126 | 0 | 0 of 42 | 479.8 min | 30,172,893 | 1,144,603 | 13.3 | 16.3 | 544.6 | 2026-12-23 | [results](results/muse-glimmer-1.5-30b-6bpw.md) |
+| 6 | [`luna-builtin-shopping`](../config/luna-builtin-shopping.toml) | `gpt-6-luna` | builtin v6 | medium | 21% | 5 of 24 | 0 | 0 of 8 | 4.4 min | 1,424,058 | 16,518 | 20.8 | — | — | 2026-12-23 | [results](results/luna-builtin-shopping.md) |
+| 7 | [`tsundere-12b-portable`](../config/tsundere-12b-portable.toml) | `tsundere-12b` | builtin v6 | default | 0% | 0 of 1 | 0 | 0 of 1 | 24.3 min | 136,713 | 34,895 | 23.9 | — | — | 2026-12-06 | [results](results/tsundere-12b-portable.md) |
 
 \* These runs are from before a record stored its batch, so their limits are not verified.
 

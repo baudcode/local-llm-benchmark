@@ -1,0 +1,16 @@
+diff --git a/llm_bench/sandbox.py b/llm_bench/sandbox.py
+index 4b08bb2..96e4fba 100644
+--- a/llm_bench/sandbox.py
++++ b/llm_bench/sandbox.py
+@@ -215,6 +215,11 @@ def _linux_command(space: Workspace, argv: list[str], agent_home: Path | None) -
+     if program.is_absolute() and program.is_file() and not any(program.is_relative_to(Path(root)) for root in LINUX_SYSTEM_DIRS):
+         program = program.resolve()
+         command += ["--ro-bind", str(program), str(program)]
++        if program.name == "codex":
++            for name in ("codex-code-mode-host", "codex-exec-server"):
++                helper = program.with_name(name)
++                if helper.is_file():
++                    command += ["--ro-bind", str(helper), str(helper)]
+         argv = [str(program), *argv[1:]]
+     if space.env_dir:
+         command += ["--ro-bind", str(space.env_dir), str(space.env_dir)]
