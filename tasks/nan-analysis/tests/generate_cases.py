@@ -2,7 +2,7 @@
 
 Run with the pinned environment::
 
-    uv run --frozen --project tests python tests/generate_cases.py
+    uv run --frozen --project tests/cases_src python tests/generate_cases.py
 
 Each script in ``cases_src/`` is copied to ``workspace/<case>/train.py`` and run
 there. The run writes ``metrics.csv``; the console output becomes ``train.log``.
