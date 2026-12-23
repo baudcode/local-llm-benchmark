@@ -55,7 +55,7 @@ class RunBatchTest(unittest.TestCase):
         work = next(line for line in text.splitlines() if "work folder" in line).split()[-1]
         self.assertEqual((Path(work) / "answer.txt").read_text().strip(), "42")
         expected = [
-            "llm-bench run · model fake · agent builtin v6 · context 32,768 tokens",
+            "llm-bench run · model fake · agent builtin v7 · context 32,768 tokens",
             "▸ Preflight",
             "✔ agent and endpoint",
             "✔ agent overhead:",

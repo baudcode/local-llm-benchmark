@@ -185,10 +185,12 @@ Sequence:
 3. **For each task:** if it has a `skip_reason` or needs more context than the model has, the runner records a skip. For other tasks, the agent works in a new folder and the grader grades the result.
 4. **Stop rule.** The command stops after two INVALID runs in a row.
 
+The built-in agent requests streamed Chat Completions or Responses replies. Excerpts of reasoning and output deltas supplied by the endpoint appear as progress notes. The complete deltas are written incrementally to the transcript, including partial replies. `--quiet` suppresses the progress notes. The 15-minute socket timeout is an inactivity limit; an active stream can continue until the remaining `--max-minutes` budget expires. A task deadline reached during generation stops the request with `time_limit`. Completed replies count toward `--max-steps`, and the grader receives the workspace as it stands at the deadline. Endpoints that return ordinary JSON are also supported.
+
 Output. Each line appears immediately, so you can see where the run is:
 
 ```
-llm-bench run · model tsundere-12b · agent builtin v6 · context 32,768 tokens
+llm-bench run · model tsundere-12b · agent builtin v7 · context 32,768 tokens
 2 runs · limits for each run: 20 min and 80 replies
 
 ▸ Preflight
@@ -538,7 +540,7 @@ Grader scripts run on the controller with the harness's minimal environment.
 
 `runs/` is not in git.
 
-Fields of a run record: `task`, `topic`, `model`, `stamp`, `passed`, `invalid` (reason, or an empty string), `checks`, `agent_name`, `agent_version`, `agent` (the counters: `steps`, `tool_calls`, `prompt_tokens`, `completion_tokens`, `max_prompt_tokens`, `stop_reason`, `seconds`, `finish_rejections`, `cut_outputs`, `budget_warning`, `api_errors`), `workdir`, `transcript`, `log_tail`, `batch` (start stamp of the `run` command), `config_digest` (hash of the settings of the batch), `max_minutes`, `max_steps`, `agent_overhead_tokens`. A record without `agent_name` is from the built-in agent. A record without `batch` is from before the batch fields existed.
+Fields of a run record: `task`, `topic`, `model`, `stamp`, `passed`, `invalid` (reason, or an empty string), `checks`, `agent_name`, `agent_version`, `agent` (the counters: `steps`, `tool_calls`, `prompt_tokens`, `completion_tokens`, `max_prompt_tokens`, `stop_reason`, `seconds`, `finish_rejections`, `cut_outputs`, `budget_warning`, `api_errors`, `partial_reply`), `workdir`, `transcript`, `log_tail`, `batch` (start stamp of the `run` command), `config_digest` (hash of the settings of the batch), `max_minutes`, `max_steps`, `agent_overhead_tokens`. A record without `agent_name` is from the built-in agent. A record without `batch` is from before the batch fields existed.
 
 New records also include `controller_platform`, `sandbox_backend`, and the effective `context_tokens`. Managed llama.cpp records link to build and server logs through `remote_session`.
 
