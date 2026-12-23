@@ -1,7 +1,7 @@
 [project]
 name = "bench-grader-env"
 version = "0.1.0"
-description = "Pinned grading environment, the same in all training-debug, onnx-export and data-loading tasks."
+description = "Pinned environment for regenerating the recorded training cases."
 requires-python = "==3.12.*"
 dependencies = [
     "torch==2.7.0",
