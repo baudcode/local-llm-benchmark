@@ -1,0 +1,153 @@
+diff --git a/llm_bench/agents/builtin.py b/llm_bench/agents/builtin.py
+index 85c1013..0956fcb 100644
+--- a/llm_bench/agents/builtin.py
++++ b/llm_bench/agents/builtin.py
+@@ -245,8 +245,12 @@ def responses(model: ModelDef, messages: list[dict[str, object]], tools: list[di
+     if tools is None:
+         tools = TOOLS
+     items = []
++    instructions = []
+     for message in messages:
+         role = message["role"]
++        if model.codex_login and role == "system":
++            instructions.append(str(message["content"]))
++            continue
+         if role == "tool":
+             items.append({"type": "function_call_output", "call_id": message["tool_call_id"], "output": message["content"]})
+             continue
+@@ -279,9 +283,12 @@ def responses(model: ModelDef, messages: list[dict[str, object]], tools: list[di
+     }
+     if model.reasoning_effort:
+         body["reasoning"] = {"effort": model.reasoning_effort}
++    if model.codex_login:
++        body["stream"] = True
++        body["instructions"] = "\n\n".join(instructions) or "Follow the user instructions."
+     request = urllib.request.Request(model.base_url + "/responses", json.dumps(body).encode(), model.headers())
+     with urllib.request.urlopen(request, timeout=900) as response:
+-        reply = json.load(response)
++        reply = streaming_response(response) if model.codex_login else json.load(response)
+     if not isinstance(reply, dict) or reply.get("error") or not isinstance(reply.get("output"), list):
+         raise ValueError("the endpoint returned an invalid Responses result")
+     calls = []
+@@ -302,6 +309,23 @@ def responses(model: ModelDef, messages: list[dict[str, object]], tools: list[di
+     }
+ 
+ 
++
++def streaming_response(response) -> dict[str, object]:
++    """Read the final Responses object from a server-sent event stream."""
++    for line in response:
++        if not line.startswith(b"data: "):
++            continue
++        payload = line[6:].strip()
++        if payload == b"[DONE]":
++            break
++        event = json.loads(payload)
++        if event.get("type") in ("response.completed", "response.incomplete"):
++            return event["response"]
++        if event.get("type") in ("error", "response.failed"):
++            raise ValueError("the endpoint returned an unsuccessful Responses stream")
++    raise ValueError("the endpoint closed the Responses stream before completion")
++
++
+ def _positive_number(value: object) -> bool:
+     return type(value) in (int, float) and value > 0 and math.isfinite(value)
+ 
+diff --git a/llm_bench/cli.py b/llm_bench/cli.py
+index 4dc88e6..e7f77e8 100644
+--- a/llm_bench/cli.py
++++ b/llm_bench/cli.py
+@@ -79,8 +79,8 @@ def select(definitions: Definitions, model_name: str, agent_name: str, context_t
+     """Resolve the model and the agent of a command from the definition file."""
+     model = definitions.model(model_name)
+     agent = definitions.agent(agent_name or model.agent)
+-    if model.codex_login and agent.kind != "codex":
+-        raise DefinitionError(f"model {model.name} uses a Codex login, which works only with an agent of the kind codex")
++    if model.codex_login and agent.kind != "codex" and model.api != "responses":
++        raise DefinitionError(f"model {model.name} uses a Codex login, which requires the Responses API for the built-in agent")
+     if model.llama and context_tokens is not None:
+         model = replace(model, llama=replace(model.llama, context_tokens=context_tokens))
+     return model, get_agent(agent)
+diff --git a/llm_bench/models.py b/llm_bench/models.py
+index eae034f..3498c0c 100644
+--- a/llm_bench/models.py
++++ b/llm_bench/models.py
+@@ -178,13 +178,13 @@ def _agent(name: str, table: dict[str, object]) -> AgentDef:
+ 
+ 
+ def _check_login_model(name: str, table: dict[str, object], agent: AgentDef) -> None:
+-    """Refuse a model with a Codex login that has an endpoint of its own, no context size or an agent that is not Codex."""
++    """Validate the endpoint, context size and API for a model using a Codex login."""
+     if table.get("base_url") or table.get("api_key_env"):
+         raise DefinitionError(f"model {name}: codex_login does not go together with base_url or api_key_env")
+     if not table.get("context_tokens"):
+         raise DefinitionError(f"model {name}: context_tokens is necessary with codex_login")
+-    if agent.kind != "codex":
+-        raise DefinitionError(f'model {name}: codex_login needs an agent of the kind codex; set agent = "codex"')
++    if agent.kind != "codex" and table.get("api") != "responses":
++        raise DefinitionError(f'model {name}: codex_login with a built-in agent requires api = "responses"')
+ 
+ 
+ def _arguments(where: str, raw: object) -> tuple[str, ...]:
+diff --git a/tests/test_builtin.py b/tests/test_builtin.py
+index ff5d646..deb0bf1 100644
+--- a/tests/test_builtin.py
++++ b/tests/test_builtin.py
+@@ -1,11 +1,13 @@
+ """Tests of the built-in agent with a local endpoint that gives fixed replies."""
+ 
+ import dataclasses
++import io
+ import json
+ import shutil
+ import tempfile
+ import unittest
+ from pathlib import Path
++from unittest.mock import patch
+ 
+ from llm_bench.agents import builtin
+ from llm_bench.agents.base import Limits
+@@ -141,6 +143,25 @@ class RunTest(unittest.TestCase):
+         self.assertEqual((call["type"], call["call_id"]), ("function_call", "call_1"))
+         self.assertEqual(result, {"type": "function_call_output", "call_id": "call_1", "output": "wrote 2 characters to answer.txt"})
+ 
++    def test_codex_login_uses_streaming_responses(self) -> None:
++        reply = {"output": [{"type": "function_call", "call_id": "call_1",
++                             "name": "finish", "arguments": "{}"}],
++                 "usage": {"input_tokens": 400, "output_tokens": 20}}
++        event = json.dumps({"type": "response.completed", "response": reply})
++        stream = io.BytesIO(f"event: response.completed\ndata: {event}\n\n".encode())
++        model = builtin.ModelDef("luna", "http://localhost/v1", "gpt-6-luna",
++                                 codex_login="~/.codex", api="responses")
++        messages = [{"role": "system", "content": "Use tools."},
++                    {"role": "user", "content": "Finish."}]
++        with patch("urllib.request.urlopen", return_value=stream) as urlopen:
++            result = builtin.chat(model, messages)
++        body = json.loads(urlopen.call_args.args[0].data)
++        self.assertTrue(body["stream"])
++        self.assertEqual(body["instructions"], "Use tools.")
++        self.assertEqual([item["role"] for item in body["input"]], ["user"])
++        self.assertEqual(result["choices"][0]["message"]["tool_calls"][0]["id"], "call_1")
++        self.assertEqual(result["usage"], {"prompt_tokens": 400, "completion_tokens": 20})
++
+     def test_run_collects_server_timings_when_available(self) -> None:
+         replies = [
+             tool_reply("write_file", {"path": "answer.txt", "content": "42"}, 700)
+diff --git a/tests/test_login_proxy.py b/tests/test_login_proxy.py
+index 0b08711..73da178 100644
+--- a/tests/test_login_proxy.py
++++ b/tests/test_login_proxy.py
+@@ -155,9 +155,11 @@ class DefinitionTest(unittest.TestCase):
+         with self.assertRaisesRegex(DefinitionError, "context_tokens"):
+             models.parse_definitions(self.TEXT.replace("context_tokens = 272000\n", ""))
+ 
+-    def test_login_model_needs_a_codex_agent(self) -> None:
+-        with self.assertRaisesRegex(DefinitionError, "codex"):
++    def test_login_model_needs_responses_for_builtin_agent(self) -> None:
++        with self.assertRaisesRegex(DefinitionError, "responses"):
+             models.parse_definitions(self.TEXT.replace('agent = "codex"\n', ""))
++        model = models.parse_definitions(self.TEXT.replace('agent = "codex"', 'agent = "builtin"\napi = "responses"')).model("astra")
++        self.assertEqual(model.agent, "builtin")
+ 
+     def test_login_and_endpoint_do_not_go_together(self) -> None:
+         with self.assertRaisesRegex(DefinitionError, "base_url"):

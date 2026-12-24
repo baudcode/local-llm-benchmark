@@ -29,6 +29,7 @@ class RunStats:
     prefill_ms: float = 0.0
     decode_tokens: float = 0.0
     decode_ms: float = 0.0
+    partial_reply: bool = False
 
 
 # Approximate per-image token reserve; image base64 is not counted as text.

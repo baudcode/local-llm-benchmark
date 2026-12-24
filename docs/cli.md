@@ -199,6 +199,8 @@ Each task gets a time budget that scales with the work it needs, as in Terminal-
 
 The time limit includes the speed of the endpoint and the hardware. Compare results that used the same hardware, and write the hardware in the description of a config.
 
+The built-in agent requests streamed Chat Completions or Responses replies. Excerpts of reasoning and output deltas supplied by the endpoint appear as progress notes. The complete deltas are written incrementally to the transcript, including partial replies. `--quiet` suppresses the progress notes. The 15-minute socket timeout is an inactivity limit; an active stream can continue until the time limit of the run expires. A task deadline reached during generation stops the request with `time_limit`. Completed replies count toward `--max-steps`, and the grader receives the workspace as it stands at the deadline. Endpoints that return ordinary JSON are also supported.
+
 Output. Each line appears immediately, so you can see where the run is:
 
 ```
@@ -478,7 +480,7 @@ A model with `codex_login` uses the ChatGPT login of a local Codex, without an A
 codex_login = "~/.codex"          # Codex home that has the login
 model_id = "gpt-6.2-astra"        # model name of Codex
 context_tokens = 272000           # necessary
-agent = "codex"                   # necessary: only Codex can use this login
+agent = "codex"                   # use Codex CLI
 reasoning_effort = "low"          # optional
 ```
 
@@ -486,9 +488,15 @@ reasoning_effort = "low"          # optional
 llm-bench run nan-fix --model astra-6-2
 ```
 
+For the built-in agent, set `agent = "builtin"` and `api = "responses"` in the model definition. The catalog includes `luna-6` with these settings. The subscription endpoint requires streamed Responses requests.
+
+```sh
+llm-bench run hardware-search --model luna-6
+```
+
 How it works:
 
-- The harness starts a local proxy on `127.0.0.1` for the time of the command. Codex in the sandbox sends its requests to the proxy with no credentials. The proxy adds the login and sends the request to the ChatGPT backend of Codex.
+- The harness starts a local proxy on `127.0.0.1` for the time of the command. The agent sends its requests to the proxy with no credentials. The proxy adds the login and sends the request to the ChatGPT backend of Codex.
 - The login stays out of the sandbox. The agent cannot read `~/.codex`, and the Codex home of the run has no login.
 - The proxy reads `auth.json` for each request and never writes it. It does not renew the login. If the login is expired, the command stops and tells you to start `codex` one time.
 - The proxy accepts only `POST /v1/responses` below a random path that changes with each command.
@@ -497,7 +505,7 @@ Rules and limits:
 
 - Do not use a dot in the table name (`[models.astra-6.2]` is a nested table in TOML). Use `astra-6-2`.
 - `reasoning_effort` accepts the levels of the model. For `gpt-6.2-sol` and `gpt-6.2-astra` these are `low`, `medium`, `high`, `xhigh`, `max` and `ultra`. No level turns reasoning off.
-- The endpoint has no tokenizer, so the context table uses the estimate of 3 characters for each token. The agent overhead is exact; Codex reports it.
+- The endpoint has no tokenizer, so the context table uses the estimate of 3 characters for each token. Codex reports exact agent overhead. The built-in agent estimates it.
 - The runs use the limits of the ChatGPT plan.
 - A second login, for example in `~/.codex-personal`, works with a second model table.
 
@@ -553,7 +561,7 @@ Grader scripts run on the controller with the harness's minimal environment.
 
 `runs/` is not in git.
 
-Fields of a run record: `task`, `topic`, `model`, `stamp`, `passed`, `invalid` (reason, or an empty string), `checks`, `agent_name`, `agent_version`, `agent` (the counters: `steps`, `tool_calls`, `prompt_tokens`, `completion_tokens`, `max_prompt_tokens`, `stop_reason`, `seconds`, `finish_rejections`, `cut_outputs`, `budget_warning`, `api_errors`), `workdir`, `transcript`, `log_tail`, `batch` (start stamp of the `run` command), `config_digest` (hash of the settings of the batch), `max_minutes`, `max_steps`, `time_factor`, `tokens_per_minute` (the budget of the batch; `max_minutes` is null with task times), `time_limit_minutes` and `token_limit` (the limits of this run), `agent_overhead_tokens`. The counter `stop_reason` can also be `token_limit`. A record without `agent_name` is from the built-in agent. A record without `batch` is from before the batch fields existed.
+Fields of a run record: `task`, `topic`, `model`, `stamp`, `passed`, `invalid` (reason, or an empty string), `checks`, `agent_name`, `agent_version`, `agent` (the counters: `steps`, `tool_calls`, `prompt_tokens`, `completion_tokens`, `max_prompt_tokens`, `stop_reason`, `seconds`, `finish_rejections`, `cut_outputs`, `budget_warning`, `api_errors`, `partial_reply`), `workdir`, `transcript`, `log_tail`, `batch` (start stamp of the `run` command), `config_digest` (hash of the settings of the batch), `max_minutes`, `max_steps`, `time_factor`, `tokens_per_minute` (the budget of the batch; `max_minutes` is null with task times), `time_limit_minutes` and `token_limit` (the limits of this run), `agent_overhead_tokens`. The counter `stop_reason` can also be `token_limit`. A record without `agent_name` is from the built-in agent. A record without `batch` is from before the batch fields existed.
 
 New records also include `controller_platform`, `sandbox_backend`, and the effective `context_tokens`. Managed llama.cpp records link to build and server logs through `remote_session`.
 
@@ -603,3 +611,14 @@ llm-bench prepare nan-fix /tmp/nan-fix
 # ... work in /tmp/nan-fix ...
 llm-bench grade nan-fix /tmp/nan-fix
 ```
+
+## Sharing results
+
+Before running a public experiment, use a loopback endpoint or local tunnel and a neutral model alias. Keep credentials, hostnames and machine paths in ignored local files. Choose public settings before recording the batch because editing a replay config can break its digest.
+
+1. Set the repository email with `git config --local user.email '<your GitHub noreply address>'`. Check the author and committer with `git log -1 --format=fuller`.
+2. Run `publish --config`. It checks the config and generated page for common privacy risks before writing the page. Direct endpoints appear as “External API”.
+3. Review the full diff, including embedded patches, comments, package lists and scripts. Share relevant hardware, engine versions and checksums. Replace local paths with placeholders and omit unrelated services, raw logs, transcripts and environment dumps. Label adapted examples and keep original evidence private.
+4. Fetch the latest main branch and run `python3 -m llm_bench.privacy origin/main..HEAD`. It checks each commit touching `config/`, `docs/results/` or `docs/leaderboard.md`, including author and committer emails. Fix the original commits before pushing. A later deletion leaves earlier versions visible.
+
+To automate step 4, run `git config --local core.hooksPath .githooks` in a checkout without existing hooks. Otherwise integrate the pre-push script with your current hooks. New branches assume the remote has a local tracking ref for main. The checks use patterns and can miss secrets, custom hostnames and identifying details. Review the diff even when they pass.

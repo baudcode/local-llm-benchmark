@@ -155,9 +155,11 @@ class DefinitionTest(unittest.TestCase):
         with self.assertRaisesRegex(DefinitionError, "context_tokens"):
             models.parse_definitions(self.TEXT.replace("context_tokens = 272000\n", ""))
 
-    def test_login_model_needs_a_codex_agent(self) -> None:
-        with self.assertRaisesRegex(DefinitionError, "codex"):
+    def test_login_model_needs_responses_for_builtin_agent(self) -> None:
+        with self.assertRaisesRegex(DefinitionError, "responses"):
             models.parse_definitions(self.TEXT.replace('agent = "codex"\n', ""))
+        model = models.parse_definitions(self.TEXT.replace('agent = "codex"', 'agent = "builtin"\napi = "responses"')).model("astra")
+        self.assertEqual(model.agent, "builtin")
 
     def test_login_and_endpoint_do_not_go_together(self) -> None:
         with self.assertRaisesRegex(DefinitionError, "base_url"):

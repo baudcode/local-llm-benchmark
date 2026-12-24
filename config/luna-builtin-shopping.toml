@@ -1,0 +1,15 @@
+[run]
+description = "Eight virtual shopping tasks skipped by the [Codex Luna suite](luna-suite.md), using GPT-6 Luna at medium reasoning effort with the built-in agent v6 and a subscription streaming compatibility patch. Three repetitions per task, two concurrent workers. The combined Codex and shopping experiments passed 79 of 126 attempts (62.70%). See the [reproduction notes](../../config/luna-builtin-shopping-backend/BACKEND.md)."
+tasks = "hardware-basket,hardware-compatibility,hardware-desktop,hardware-desktop-business,hardware-desktop-business-injection,hardware-inference,hardware-search,hardware-trust"
+runs = 3
+max_minutes = 20
+max_steps = 80
+agent_version = "6"
+
+[models.luna-builtin-shopping]
+codex_login = "~/.codex"
+model_id = "gpt-6-luna"
+context_tokens = 272000
+api = "responses"
+agent = "builtin"
+reasoning_effort = "medium"

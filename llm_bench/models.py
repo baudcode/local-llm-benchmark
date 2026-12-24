@@ -178,13 +178,13 @@ def _agent(name: str, table: dict[str, object]) -> AgentDef:
 
 
 def _check_login_model(name: str, table: dict[str, object], agent: AgentDef) -> None:
-    """Refuse a model with a Codex login that has an endpoint of its own, no context size or an agent that is not Codex."""
+    """Validate the endpoint, context size and API for a model using a Codex login."""
     if table.get("base_url") or table.get("api_key_env"):
         raise DefinitionError(f"model {name}: codex_login does not go together with base_url or api_key_env")
     if not table.get("context_tokens"):
         raise DefinitionError(f"model {name}: context_tokens is necessary with codex_login")
-    if agent.kind != "codex":
-        raise DefinitionError(f'model {name}: codex_login needs an agent of the kind codex; set agent = "codex"')
+    if agent.kind != "codex" and table.get("api") != "responses":
+        raise DefinitionError(f'model {name}: codex_login with a built-in agent requires api = "responses"')
 
 
 def _arguments(where: str, raw: object) -> tuple[str, ...]:

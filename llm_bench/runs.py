@@ -54,7 +54,7 @@ def invalid_reason(stats: RunStats, grader_exit: int, context_tokens: int) -> st
         return "the endpoint returned errors"
     if stats.stop_reason == "agent_error":
         return "the agent program stopped with an error"
-    if stats.steps == 0:
+    if stats.steps == 0 and not stats.partial_reply:
         return "the model gave no reply"
     if stats.max_prompt_tokens > 0.95 * context_tokens:
         return f"the prompt reached {stats.max_prompt_tokens} of {context_tokens} context tokens"

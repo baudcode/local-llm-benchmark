@@ -1,0 +1,16 @@
+[run]
+description = "Completed 42-task suite with three graded repetitions per task, using two batches and different reply limits. First five tasks used 8,192 reply tokens; remaining 37 used 32,768. See the result page for the original batch provenance and exact replay configurations."
+tasks = "hardware-basket,hardware-search,regex-bre,hardware-trust,regex-ere,arm-thumb-cases,fft-plot-audit,flutter-bootstrap,hardware-compatibility,ml-indoor-class-counts,ml-indoor-class-imbalance,zz-trial-b-overfit,onnx-export-resnet,regex-captures,arm-thumb-align,flutter-replay-diary-filter-labels,regex-raw,rust-gui-hello,rust-rgb-to-bgr,arm-thumb-loop,duckdb-coco-query,hardware-desktop,hardware-desktop-business,hardware-desktop-business-injection,onnx-export-vit,regex-monitor,flutter-replay-drink-icon-contrast,flutter-replay-drink-large-bottle,verilog-cordic,yaml-broken-key-small,yaml-replicas-small,hardware-inference,rust-rgb-to-bgr-wasm,yaml-broken-key,yaml-replicas,nan-fix,fixedpoint-mapping,nan-analysis,torch-dataset-loader,arm-thumb-udivmod,flutter-replay-diary-colors,rust-rotate-parity"
+runs = 3
+max_minutes = 20
+max_steps = 80
+agent_version = "6"
+
+[models.fastest-first]
+base_url = "http://127.0.0.1:19130/v1"
+model_id = "sc_4.12bpw"
+context_tokens = 262144
+max_reply_tokens = 8192
+api = "chat_completions"
+reasoning_effort = "high"
+agent = "builtin"

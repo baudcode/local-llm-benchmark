@@ -1,0 +1,18 @@
+{
+ "source": "https://huggingface.co/turboderp/NemoChonk-Nano-95B-A7B-Preview-exl3",
+ "revision": "sc_4.12bpw",
+ "downloaded": "2026-12-20",
+ "method": "aria2c (x16) after hf/xet stalled; sha256 verified against Hub LFS etags",
+ "shards_sha256": {
+  "model-00001-of-00007.safetensors\n": "ff1a266895c8139f51ab90e88d80881a76da76c788699dee26b30c34f7fcbf8c",
+  "model-00002-of-00007.safetensors\n": "d1df87a05a02db5b41a714998a7ca7ebf9237eb76bc3e2b0adc76b2080b2a07f",
+  "model-00003-of-00007.safetensors\n": "2ab7993ea92cc00950d3aca3229893f57b0fda20dd8c1107a6d224f2c423fd66",
+  "model-00004-of-00007.safetensors\n": "011061cd0d8551ab578f9794440604f4cd0b2f533241a86dae932d7c7bd516b0",
+  "model-00005-of-00007.safetensors\n": "9cf5c4f0e42150893992520fa4a2c93bf5aebc63bb32499e9b8d912fd024a597",
+  "model-00006-of-00007.safetensors\n": "4d31daa57a4c4fa9490e09dfc9bc9c5834619d77a1992d077ea1cc0399cbca37",
+  "model-00007-of-00007.safetensors\n": "20e0b52360f9cda6068198a33d91d39a4f60920e9f418627a94cd27e1e781ef4"
+ },
+ "total_gib": 49.05,
+ "vision": false,
+ "note": "text+vision quant (vision_bits 6); MTP head included (mtp_bits 4); EXL3 trellis/mul1 format, quant version 1.7.4 readable by engine >=1.7.5"
+}

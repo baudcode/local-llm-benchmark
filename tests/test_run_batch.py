@@ -2,6 +2,7 @@
 
 import io
 import json
+import shlex
 import shutil
 import tempfile
 import unittest
@@ -14,7 +15,7 @@ from llm_bench.budget import Budget
 from llm_bench.models import AgentDef
 from llm_bench.runlog import RunLog
 from llm_bench.runs import run_batch
-from llm_bench.tasks import load_task
+from llm_bench.tasks import check, load_task
 from llm_bench.term import Painter
 from tests.helpers import Endpoint, sandbox_works, tool_reply
 
@@ -44,11 +45,11 @@ class RunBatchTest(unittest.TestCase):
         self.agent = BuiltinAgent(AgentDef(name="builtin", kind="builtin"))
         self.out = io.StringIO()
 
-    def batch(self, replies: list[dict[str, object]], context_tokens: int, quiet: bool = False) -> int:
+    def batch(self, replies: list[dict[str, object]], context_tokens: int, quiet: bool = False, *, task_id: str = "mini") -> int:
         endpoint = Endpoint(replies, context_tokens)
         self.addCleanup(endpoint.close)
         log = RunLog(self.out, Painter(False), quiet, width=200)
-        return run_batch([load_task("mini")], endpoint.model, self.agent, Budget(max_minutes=10, max_steps=40), log)
+        return run_batch([load_task(task_id)], endpoint.model, self.agent, Budget(max_minutes=10, max_steps=40), log)
 
     def test_progress_shows_each_stage_of_a_run(self) -> None:
         self.assertEqual(self.batch([PREFLIGHT, *SOLVE], 32768), 0)
@@ -131,6 +132,36 @@ class RunBatchTest(unittest.TestCase):
         self.assertIn("✘ endpoint: the model did not answer a tool-call request with a tool call", text)
         self.assertIn("preflight failed, no run started", text)
         self.assertNotIn("[1/1]", text)
+
+    def test_check_then_run_with_optional_case_generation_environment(self) -> None:
+        task_dir = paths.TASKS / "nan-analysis"
+        shutil.copytree(paths.ROOT / "tasks" / task_dir.name, task_dir, ignore=shutil.ignore_patterns(".venv"))
+        task = load_task(task_dir.name)
+        self.assertTrue((task_dir / "tests/cases_src/pyproject.toml").is_file())
+        self.assertTrue((task_dir / "tests/cases_src/uv.lock").is_file())
+        self.assertTrue(check(task))
+        self.assertFalse((task_dir / "tests/.venv").exists())
+        self.assertFalse((task_dir / "tests/cases_src/.venv").exists())
+
+        answers = (task_dir / "solution/answers.json").read_text()
+        solve = tool_reply("bash", {"command": f"printf %s {shlex.quote(answers)} > answers.json"}, 700)
+        self.assertEqual(self.batch([PREFLIGHT, solve, SOLVE[-1]], 32768, task_id=task.id), 0)
+        self.assertIn("✔ nan-analysis: PASS", self.out.getvalue())
+        record = json.loads((paths.RUNS / "fake/results.jsonl").read_text())
+        self.assertEqual((record["passed"], record["invalid"]), (True, ""))
+        self.assertFalse((task_dir / "tests/cases_src/.venv").exists())
+
+    def test_missing_required_grader_environment_stops_the_batch(self) -> None:
+        task_dir = paths.TASKS / "nan-fix"
+        shutil.copytree(paths.ROOT / "tasks" / task_dir.name, task_dir, ignore=shutil.ignore_patterns(".venv"))
+        self.assertTrue((task_dir / "tests/pyproject.toml").is_file())
+        self.assertFalse((task_dir / "tests/.venv").exists())
+
+        self.assertEqual(self.batch([PREFLIGHT], 32768, task_id=task_dir.name), 2)
+        text = self.out.getvalue()
+        self.assertIn("✘ nan-fix: the grader environment does not exist. Run `llm-bench check nan-fix` first.", text)
+        self.assertIn("preflight failed, no run started", text)
+        self.assertFalse((paths.RUNS / "fake/results.jsonl").exists())
 
 
 if __name__ == "__main__":

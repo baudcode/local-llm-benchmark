@@ -9,6 +9,7 @@ from pathlib import Path
 from llm_bench import paths
 from llm_bench.experiments import Experiment, load_experiment
 from llm_bench.models import DefinitionError, ModelDef
+from llm_bench.privacy import findings
 from llm_bench.report import agent_of
 from llm_bench.tasks import Task, load_task, task_ids
 
@@ -218,7 +219,7 @@ def _endpoint(model: ModelDef) -> str:
         return "ChatGPT login of Codex"
     if model.llama:
         return f"managed llama.cpp, setup `{model.llama.setup.name}`"
-    return f"`{model.base_url}`"
+    return "External API"
 
 
 def _task_line(row: TaskRow) -> str:
@@ -386,7 +387,11 @@ def write_result_page(experiment: Experiment, batch: str = "") -> Path:
         raise DefinitionError(f"runs/{experiment.name}/results.jsonl has no run of a task of the config")
     page = paths.RESULT_PAGES / f"{experiment.name}.md"
     page.parent.mkdir(parents=True, exist_ok=True)
-    page.write_text(_page(experiment, _summary(experiment, rows, counted, stamp), rows))
+    content = _page(experiment, _summary(experiment, rows, counted, stamp), rows)
+    for source, text in (("config", experiment.path.read_text()), ("result page", content)):
+        for issue in findings(text):
+            raise DefinitionError(f"Privacy check failed in {source} at {issue}")
+    page.write_text(content)
     return page
 
 

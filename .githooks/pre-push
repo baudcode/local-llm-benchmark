@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+while read -r local_ref tip remote_ref base; do
+    case "$tip" in *[!0]*) ;; *) continue ;; esac
+    case "$base" in
+        *[!0]*) git cat-file -e "$base" 2>/dev/null || base=refs/remotes/$1/main ;;
+        *) base=refs/remotes/$1/main ;;
+    esac
+    python3 -m llm_bench.privacy "$base..$tip"
+done
