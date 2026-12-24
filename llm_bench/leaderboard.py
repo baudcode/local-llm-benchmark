@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from llm_bench import paths
+from llm_bench.agents import uses_token_and_reply_limits
 from llm_bench.experiments import Experiment, load_experiment
 from llm_bench.models import DefinitionError, ModelDef
 from llm_bench.privacy import findings
@@ -78,8 +79,8 @@ class Summary:
     reasoning_effort: str
     context_tokens: int
     runs: int
-    max_steps: int
-    max_minutes: float
+    max_steps: int | None
+    max_minutes: float | None
     tasks: int
     score: float
     passed_runs: int
@@ -95,6 +96,8 @@ class Summary:
     output_tps: float | None = None
     decode_tps: float | None = None
     prefill_tps: float | None = None
+    time_factor: float | None = None
+    tokens_per_minute: int = 0
 
 
 def _run_record(rec: dict[str, object]) -> RunRecord:
@@ -179,6 +182,8 @@ def _format_rate(rate: float | None) -> str:
 def _summary(experiment: Experiment, rows: list[TaskRow], runs: list[RunRecord], batch: str) -> Summary:
     """Build the leaderboard row of a config."""
     model = experiment.model
+    counts = uses_token_and_reply_limits(experiment.definitions.agent(model.agent).kind)
+    budget = experiment.budget.effective(counts)
     valid = [run for run in runs if not run.invalid]
     with_output = [run for run in valid if run.seconds > 0 and run.completion_tokens > 0]
     return Summary(
@@ -189,8 +194,8 @@ def _summary(experiment: Experiment, rows: list[TaskRow], runs: list[RunRecord],
         reasoning_effort=model.reasoning_effort or "default",
         context_tokens=model.context_tokens,
         runs=experiment.runs,
-        max_steps=experiment.max_steps,
-        max_minutes=experiment.max_minutes,
+        max_steps=budget.step_limit,
+        max_minutes=budget.max_minutes,
         tasks=len(rows),
         score=_score(rows),
         passed_runs=sum(row.passed for row in rows),
@@ -205,6 +210,8 @@ def _summary(experiment: Experiment, rows: list[TaskRow], runs: list[RunRecord],
         agent_overhead_tokens=max(run.overhead_tokens for run in runs),
         output_tps=_rate(sum(run.completion_tokens for run in with_output), sum(run.seconds for run in with_output)),
         decode_tps=_rate(sum(run.decode_tokens for run in valid), sum(run.decode_ms for run in valid) / 1000),
+        time_factor=budget.time_factor if budget.max_minutes is None else None,
+        tokens_per_minute=budget.token_rate,
         prefill_tps=_rate(sum(run.prefill_tokens for run in valid), sum(run.prefill_ms for run in valid) / 1000),
     )
 
@@ -232,9 +239,7 @@ def _condition_lines(experiment: Experiment, summary: Summary) -> list[str]:
     """Build the table of the run conditions."""
     model = experiment.model
     context = f"{model.context_tokens:,} tokens" if model.context_tokens else "from the server"
-    limits = f"{experiment.max_minutes:g} min"
-    if experiment.definitions.agent(model.agent).kind == "builtin":
-        limits += f" and {experiment.max_steps} replies"
+    limits = experiment.budget.describe(time_only=not uses_token_and_reply_limits(experiment.definitions.agent(model.agent).kind))
     overhead = f"{summary.agent_overhead_tokens:,} tokens" if summary.agent_overhead_tokens else "not recorded"
     batch = f"`{summary.batch}`" if summary.batch else f"not recorded. {NO_BATCH_NOTE}"
     return [

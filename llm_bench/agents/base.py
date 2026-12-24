@@ -38,11 +38,19 @@ IMAGE_TOKENS = 1000
 
 @dataclass(frozen=True)
 class Limits:
-    """Limits of one agent run."""
+    """Limits of one agent run.
 
-    max_steps: int
+    Attributes:
+        max_steps: Reply limit, or None for no reply limit. Only the built-in agent uses it.
+        max_minutes: Time limit of the agent, without grading.
+        context_tokens: Context size of the model.
+        max_tokens: Limit of prompt and completion tokens of the run, or None. Only the built-in agent uses it.
+    """
+
+    max_steps: int | None
     max_minutes: float
     context_tokens: int
+    max_tokens: int | None = None
 
 
 class Progress(Protocol):

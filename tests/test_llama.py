@@ -230,7 +230,7 @@ class LlamaTest(unittest.TestCase):
         output = io.StringIO()
         with (
             mock.patch.object(cli, "load_definitions", return_value=parse_definitions(config)),
-            mock.patch.object(cli, "load_task", return_value=mock.Mock(skip_reason="")) as load,
+            mock.patch.object(cli, "load_task", return_value=mock.Mock(id="task", skip_reason="", human_minutes=15, agent_minutes=0)) as load,
             mock.patch.object(cli, "endpoint", endpoint),
             mock.patch.object(cli, "run_batch", side_effect=[2, 0]) as run,
             redirect_stdout(output),

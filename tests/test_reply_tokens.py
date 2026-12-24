@@ -1,20 +1,20 @@
-import unittest
 import dataclasses
 import json
+import unittest
 from unittest.mock import patch
 
-from llm_bench.models import ModelDef, DefinitionError, parse_definitions
-from llm_bench.experiments import load_experiment, batch_digest
 from llm_bench import paths
 from llm_bench.agents import builtin
+from llm_bench.budget import Budget
+from llm_bench.experiments import batch_digest, load_experiment
+from llm_bench.models import DefinitionError, ModelDef, parse_definitions
 
 
 class TestLoadExperiment(unittest.TestCase):
     def test_verilog_cordic_config(self):
         exp = load_experiment(paths.CONFIGS / "verilog-cordic.toml")
         self.assertEqual(exp.model.max_reply_tokens, 32768)
-        self.assertEqual(exp.max_steps, 240)
-        self.assertEqual(exp.max_minutes, 25)
+        self.assertEqual(exp.budget, Budget(max_minutes=25, max_steps=240))
         self.assertEqual(exp.tasks, "verilog-cordic")
 
 
@@ -44,9 +44,9 @@ class TestParseDefinitionsValidation(unittest.TestCase):
 class TestBatchDigest(unittest.TestCase):
     def test_digest_differs_with_max_reply_tokens(self):
         model = ModelDef("test", "http://localhost/v1", "test")
-        d1 = batch_digest(model, "builtin", ["verilog-cordic"], 1, 240, 25)
+        d1 = batch_digest(model, "builtin", ["verilog-cordic"], 1, Budget(max_minutes=25, max_steps=240))
         m2 = dataclasses.replace(model, max_reply_tokens=32768)
-        d2 = batch_digest(m2, "builtin", ["verilog-cordic"], 1, 240, 25)
+        d2 = batch_digest(m2, "builtin", ["verilog-cordic"], 1, Budget(max_minutes=25, max_steps=240))
         self.assertNotEqual(d1, d2)
 
 

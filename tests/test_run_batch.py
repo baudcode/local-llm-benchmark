@@ -10,7 +10,10 @@ from pathlib import Path
 from unittest import mock
 
 from llm_bench import paths
+from llm_bench.agents.base import Limits, RunStats
 from llm_bench.agents.builtin import BuiltinAgent
+from llm_bench.agents.codex import CodexAgent
+from llm_bench.budget import Budget
 from llm_bench.models import AgentDef
 from llm_bench.runlog import RunLog
 from llm_bench.runs import run_batch
@@ -48,7 +51,7 @@ class RunBatchTest(unittest.TestCase):
         endpoint = Endpoint(replies, context_tokens)
         self.addCleanup(endpoint.close)
         log = RunLog(self.out, Painter(False), quiet, width=200)
-        return run_batch([load_task(task_id)], endpoint.model, self.agent, 40, 10, log)
+        return run_batch([load_task(task_id)], endpoint.model, self.agent, Budget(max_minutes=10, max_steps=40), log)
 
     def test_progress_shows_each_stage_of_a_run(self) -> None:
         self.assertEqual(self.batch([PREFLIGHT, *SOLVE], 32768), 0)
@@ -57,6 +60,7 @@ class RunBatchTest(unittest.TestCase):
         self.assertEqual((Path(work) / "answer.txt").read_text().strip(), "42")
         expected = [
             "llm-bench run · model fake · agent builtin v7 · context 32,768 tokens",
+            "1 run · limits for each run: 10 min, 40 replies",
             "▸ Preflight",
             "✔ agent and endpoint",
             "✔ agent overhead:",
@@ -67,6 +71,7 @@ class RunBatchTest(unittest.TestCase):
             "transcript     " + str(self.root / "runs" / "fake" / "mini-"),
             "python         no task environment",
             "answer files   answer.txt",
+            "budget         10 min, 40 replies",
             "· agent builtin started",
             "$ echo 42 > answer.txt  reply 1 · prompt 700 tokens",
             "↳ exit 0 · ",
@@ -86,12 +91,35 @@ class RunBatchTest(unittest.TestCase):
         self.assertEqual((record["agent_name"], record["passed"], record["invalid"]), ("builtin", True, ""))
         self.assertRegex(record["batch"], r"^\d{8}-\d{6}$")
         self.assertEqual((record["config_digest"], record["max_minutes"], record["max_steps"]), ("", 10, 40))
+        self.assertEqual((record["time_limit_minutes"], record["token_limit"], record["time_factor"], record["tokens_per_minute"]), (10, None, None, 0))
         self.assertGreater(record["agent_overhead_tokens"], 0)
+
+    def test_codex_receives_and_records_only_its_effective_limits(self) -> None:
+        endpoint = Endpoint([], 32768)
+        self.addCleanup(endpoint.close)
+        agent = mock.Mock(spec=CodexAgent, name="codex")
+        agent.name = "codex"
+        agent.version.return_value = "test"
+        agent.overhead_tokens.return_value = (100, True)
+
+        def finish(space, model, limits, transcript, log):
+            (space.workdir / "answer.txt").write_text("42")
+            return RunStats(steps=1, stop_reason="finish")
+
+        agent.run.side_effect = finish
+        log = RunLog(self.out, Painter(False), True, width=200)
+        budget = Budget(max_minutes=10, max_steps=40, tokens_per_minute=1000)
+        with mock.patch("llm_bench.runs.preflight", return_value=[]):
+            self.assertEqual(run_batch([load_task("mini")], endpoint.model, agent, budget, log), 0)
+        self.assertEqual(agent.run.call_args.args[2], Limits(max_steps=None, max_minutes=10, context_tokens=32768, max_tokens=None))
+        record = json.loads((paths.RUNS / "fake/results.jsonl").read_text())
+        self.assertTrue(record["passed"])
+        self.assertEqual((record["max_steps"], record["token_limit"], record["tokens_per_minute"]), (None, None, 0))
 
     def test_skip_record_has_the_batch_of_the_command(self) -> None:
         endpoint = Endpoint([PREFLIGHT], 1000)
         self.addCleanup(endpoint.close)
-        self.assertEqual(run_batch([load_task("mini")], endpoint.model, self.agent, 40, 10, RunLog(self.out, Painter(False), True, width=200), "abc123"), 0)
+        self.assertEqual(run_batch([load_task("mini")], endpoint.model, self.agent, Budget(max_minutes=10, max_steps=40), RunLog(self.out, Painter(False), True, width=200), "abc123"), 0)
         record = json.loads((self.root / "runs" / "fake" / "results.jsonl").read_text())
         self.assertIn("skipped", record)
         self.assertRegex(record["batch"], r"^\d{8}-\d{6}$")

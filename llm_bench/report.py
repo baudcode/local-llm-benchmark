@@ -7,7 +7,7 @@ from pathlib import Path
 from llm_bench import paths
 from llm_bench.tasks import load_task, task_ids
 
-MAX_MINUTES_NOTE = "20 min and 80 replies for each task unless the run command changed it"
+MAX_MINUTES_NOTE = "the time column shows the time used of the time limit of the run. By default the time limit of a task is its human time, at least 10 min. Runs from before the task time limits had 20 min and 80 replies unless the run command changed it"
 HEADER_NOTE = (
     "The Agent column is the agent program and its version; `builtin` is `llm_bench/agents/builtin.py`. The column Finish refused counts the times "
     "the agent tried to finish with missing files or failed public checks. +warn means the model got the budget warning. Cut outputs counts the tool outputs "
@@ -39,7 +39,8 @@ def _record_row(rec: dict[str, object]) -> str:
     """Build the table row of one run."""
     stats = rec["agent"]
     checks = f"{sum(rec['checks'].values())}/{len(rec['checks'])}"
-    minutes = f"{stats['seconds'] / 60:.1f} min"
+    limit = rec.get("time_limit_minutes")
+    minutes = f"{stats['seconds'] / 60:.1f} of {limit:g} min" if limit else f"{stats['seconds'] / 60:.1f} min"
     result = "INVALID" if rec.get("invalid") else "PASS" if rec["passed"] else "fail"
     if "points" in rec:
         result += " " + str(rec["points"]) + "/100"

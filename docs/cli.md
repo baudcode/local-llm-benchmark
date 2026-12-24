@@ -159,7 +159,7 @@ A pipe or a file gets the Markdown text. See [Environment variables](#environmen
 ### `run`
 
 ```sh
-llm-bench run <task | list | all> --model <name> [--model <name> ...] [--agent <name>] [--context-tokens N] [--runs N] [--max-steps N] [--max-minutes N] [-q]
+llm-bench run <task | list | all> --model <name> [--model <name> ...] [--agent <name>] [--context-tokens N] [--runs N] [--time-factor F] [--max-minutes N] [--tokens-per-minute N] [--max-steps N] [-q]
 llm-bench run <task | list | all> --endpoint <url> --model-id <served-id> --context-tokens N
 ```
 
@@ -172,8 +172,10 @@ llm-bench run <task | list | all> --endpoint <url> --model-id <served-id> --cont
 | `--agent` | model's configured agent, or `codex` with `--endpoint` | Agent name |
 | `--context-tokens` | model or catalog default, 32768 with `--endpoint` | Override managed context or declare the endpoint's configured context |
 | `--runs` | 1 | Number of runs of each task |
-| `--max-steps` | 80 | Maximum number of model replies in one run. `codex` has no reply limit and ignores it |
-| `--max-minutes` | 20 | Time limit of the agent in one run, without grading |
+| `--time-factor` | 1 | Time limit of a task: its `human_minutes` (or `agent_minutes`) times this factor, at least 10 min. See [Budget of a run](#budget-of-a-run) |
+| `--max-minutes` | none | The same time limit for each task, in place of the task time. Turns the default token limit off |
+| `--tokens-per-minute` | 100,000 with task times, off with `--max-minutes` | Token limit (prompt + completion) for each minute of the time limit; 0 turns it off. `codex` ignores it |
+| `--max-steps` | none with task times, 80 with `--max-minutes` | Maximum number of model replies in one run; 0 turns it off. `codex` ignores it |
 | `-q`, `--quiet` | off | Show only the header, problems, the result of each run and the summary |
 
 One-off endpoints write the usual reports and transcripts. Use `setup` to save a reusable model profile.
@@ -185,13 +187,25 @@ Sequence:
 3. **For each task:** if it has a `skip_reason` or needs more context than the model has, the runner records a skip. For other tasks, the agent works in a new folder and the grader grades the result.
 4. **Stop rule.** The command stops after two INVALID runs in a row.
 
-The built-in agent requests streamed Chat Completions or Responses replies. Excerpts of reasoning and output deltas supplied by the endpoint appear as progress notes. The complete deltas are written incrementally to the transcript, including partial replies. `--quiet` suppresses the progress notes. The 15-minute socket timeout is an inactivity limit; an active stream can continue until the remaining `--max-minutes` budget expires. A task deadline reached during generation stops the request with `time_limit`. Completed replies count toward `--max-steps`, and the grader receives the workspace as it stands at the deadline. Endpoints that return ordinary JSON are also supported.
+#### Budget of a run
+
+Each task gets a time budget that scales with the work it needs, as in Terminal-Bench (a time limit for each task) and the token-budget studies of METR and the UK AI Security Institute. A run has no reply limit by default.
+
+- **Time limit:** `human_minutes × time_factor`, at least 10 min. A task can set `agent_minutes` in `task.toml` to use in place of `human_minutes`. With a factor of 1, `rust-rgb-to-bgr` gets 15 min and `rust-rotate-parity` 90 min. The time does not include grading.
+- **Token limit (`builtin` only):** 100,000 prompt and completion tokens for each minute of the time limit. The agent checks accumulated usage before each request, so a run can go over the limit by one request when usage is fully reported. The final reply can still execute tools and finish. If the endpoint omits either token count, the agent warns once and counts the usage it received.
+- **Budget warning (`builtin` only):** one message to the model when the larger of 3 min and 15 % of the time is left, when 15 % of the tokens or less than two of the largest prompts are left, or when 10 replies are left.
+- **Digest:** with task times, the time limit of each task is in the batch digest. A change of `human_minutes` or `agent_minutes` makes a new batch that `publish` does not mix with the old one.
+- **Fixed budget:** `--max-minutes` (or `max_minutes` in a config) gives each task the same time, as before. For the built-in agent, the reply limit is then 80 unless `--max-steps` sets it (0 turns it off), and the token limit is off unless `--tokens-per-minute` sets it. Published fixed-budget digests remain valid.
+
+The time limit includes the speed of the endpoint and the hardware. Compare results that used the same hardware, and write the hardware in the description of a config.
+
+The built-in agent requests streamed Chat Completions or Responses replies. Excerpts of reasoning and output deltas supplied by the endpoint appear as progress notes. The complete deltas are written incrementally to the transcript, including partial replies. `--quiet` suppresses the progress notes. The 15-minute socket timeout is an inactivity limit; an active stream can continue until the time limit of the run expires. A task deadline reached during generation stops the request with `time_limit`. Completed replies count toward `--max-steps`, and the grader receives the workspace as it stands at the deadline. Endpoints that return ordinary JSON are also supported.
 
 Output. Each line appears immediately, so you can see where the run is:
 
 ```
 llm-bench run · model tsundere-12b · agent builtin v7 · context 32,768 tokens
-2 runs · limits for each run: 20 min and 80 replies
+2 runs · limits for each run: human time × 1 (at least 10 min), 100,000 tokens per minute, no reply limit
 
 ▸ Preflight
   endpoint       http://127.0.0.1:8082/v1
@@ -265,7 +279,8 @@ Values of `stop=`:
 | Value | Meaning | Agent |
 |---|---|---|
 | `finish` | The agent said that the task is complete | all |
-| `time_limit` | `--max-minutes` was reached | all |
+| `time_limit` | The time limit of the task was reached | all |
+| `token_limit` | The token limit of the task was reached | `builtin` |
 | `max_steps` | `--max-steps` was reached | `builtin` |
 | `no_tool_calls` | Three replies in a row had no tool call | `builtin` |
 | `api_error` | The endpoint returned errors, or gave no reply | all |
@@ -284,9 +299,9 @@ llm-bench run --config config/<config_name>.toml
 llm-bench publish --config config/<config_name>.toml [--batch <stamp>]
 ```
 
-A saved experiment contains one `[models.<config_name>]` definition and a `[run]` table. Use `tasks` for a comma-separated list of task IDs, `runs` for attempts per task, `max_minutes` for the agent time limit, and `max_steps` for the built-in agent's reply limit. Use an explicit task list to keep the workload fixed when new tasks are added. Set `agent_version` to make `run` stop when a different version of the agent program is installed, and to make `publish` refuse runs of a different version. See the [reference config](../config/sol-6-2-codex-2026-12-05.toml).
+A saved experiment contains one `[models.<config_name>]` definition and a `[run]` table. Use `tasks` for a comma-separated list of task IDs, `runs` for attempts per task, `time_factor`, `max_minutes`, `tokens_per_minute` and `max_steps` for the [budget of a run](#budget-of-a-run). Use an explicit task list to keep the workload fixed when new tasks are added. Set `agent_version` to make `run` stop when a different version of the agent program is installed, and to make `publish` refuse runs of a different version. To reproduce a version-pinned result, run it from the harness revision with the agent version recorded in the config. See the [reference config](../config/sol-6-2-codex-2026-12-05.toml).
 
-`run --config` appends to `runs/<config_name>/results.jsonl`. Each `run` command is one batch. Each record stores the start stamp of its batch (`batch`), the limits of the run, and `config_digest`: a hash of the settings that change the results. These are the model ID, the endpoint, the context size, the reasoning level, the agent kind, the task list, the number of runs and the limits. The description and `agent_version` are not in the hash.
+`run --config` appends to `runs/<config_name>/results.jsonl`. Each `run` command is one batch. Each record stores the start stamp of its batch (`batch`), the limits of the run, and `config_digest`: a hash of the settings that change the results. These are the model ID, the endpoint, the context size, the reasoning level, the agent kind, the task list, the number of runs and the limits the agent uses. The description and `agent_version` are not in the hash.
 
 `publish --config` writes `docs/results/<config_name>.md` from one batch and rebuilds [the leaderboard](leaderboard.md). It uses the newest batch whose digest agrees with the config, so earlier batches and runs with other settings do not change the page. `--batch <stamp>` selects an earlier batch with the same digest. If no batch agrees with the config, `publish` stops with an error: run the config again. A batch that stopped early shows its missing tasks as `not run`, and they count as 0 in the score. Run `publish` on its own to rebuild the leaderboard from existing result pages.
 
@@ -546,7 +561,7 @@ Grader scripts run on the controller with the harness's minimal environment.
 
 `runs/` is not in git.
 
-Fields of a run record: `task`, `topic`, `model`, `stamp`, `passed`, `invalid` (reason, or an empty string), `checks`, `agent_name`, `agent_version`, `agent` (the counters: `steps`, `tool_calls`, `prompt_tokens`, `completion_tokens`, `max_prompt_tokens`, `stop_reason`, `seconds`, `finish_rejections`, `cut_outputs`, `budget_warning`, `api_errors`, `partial_reply`), `workdir`, `transcript`, `log_tail`, `batch` (start stamp of the `run` command), `config_digest` (hash of the settings of the batch), `max_minutes`, `max_steps`, `agent_overhead_tokens`. A record without `agent_name` is from the built-in agent. A record without `batch` is from before the batch fields existed.
+Fields of a run record: `task`, `topic`, `model`, `stamp`, `passed`, `invalid` (reason, or an empty string), `checks`, `agent_name`, `agent_version`, `agent` (the counters: `steps`, `tool_calls`, `prompt_tokens`, `completion_tokens`, `max_prompt_tokens`, `stop_reason`, `seconds`, `finish_rejections`, `cut_outputs`, `budget_warning`, `api_errors`, `partial_reply`), `workdir`, `transcript`, `log_tail`, `batch` (start stamp of the `run` command), `config_digest` (hash of the settings of the batch), `max_minutes`, `max_steps`, `time_factor`, `tokens_per_minute` (the budget of the batch; `max_minutes` is null with task times), `time_limit_minutes` and `token_limit` (the limits of this run), `agent_overhead_tokens`. The counter `stop_reason` can also be `token_limit`. A record without `agent_name` is from the built-in agent. A record without `batch` is from before the batch fields existed.
 
 New records also include `controller_platform`, `sandbox_backend`, and the effective `context_tokens`. Managed llama.cpp records link to build and server logs through `remote_session`.
 

@@ -35,7 +35,7 @@ Run `python3 -m llm_bench check verilog-cordic` to validate the grader. The [exa
 - **Deployed APIs** via `llm-bench setup`. Codex uses streaming Responses. The built-in agent also supports Chat Completions.
 - **Local Codex CLI** with isolated per-run homes and support for an existing Codex login through the harness's local proxy.
 - **Repeatable grading** with isolated agent workspaces, graders kept outside the workspace, and reference solutions that verify each task.
-- **Batch runs and reports** with context-budget checks, configurable time limits, saved transcripts, and Markdown summaries by topic and agent.
+- **Batch runs and reports** with context-budget checks, time limits that scale with each task, saved transcripts, and Markdown summaries by topic and agent.
 
 ## Quick start
 
@@ -111,7 +111,7 @@ Each `run` command is one batch. `publish` uses the newest batch that was made w
 
 ```
 tasks/<task-id>/
-  task.toml        topic, title, human_minutes, grade_timeout_s, outputs, context_files
+  task.toml        topic, title, human_minutes, grade_timeout_s, outputs, context_files, [agent_minutes]
   instruction.md   the full text that the agent gets
   workspace/       start files, copied to the work folder
   tests/grade.sh   hidden grader: grade.sh <workdir>, exit 0 = pass
@@ -128,6 +128,7 @@ Rules for a task:
 - The grader gets a minimal environment: `PATH` with the tools, `HOME`, `LANG`, `TERM`, `PUB_CACHE`, `RESULT_FILE`, `TASK_DIR` and `TMPDIR`. It does not get the other variables of your shell, for example API keys or AWS credentials. Use `$TMPDIR` (`mktemp` does this) for temporary files: the harness deletes it after each grade, also after a time-out. At the time limit, the harness stops the grader and all the processes that it started.
 - `check` must print `OK` before a model run counts. A start state that passes, or an oracle that fails, is a broken task.
 - `human_minutes` is the time that an engineer who knows the stack needs.
+- `human_minutes` also sets the time limit of the agent: `human_minutes × time_factor`, at least 10 min. Set the optional `agent_minutes` when the agent needs a different base time, for example for a long build that a human does not wait for. See [the budget of a run](docs/cli.md#budget-of-a-run).
 - `outputs` is the list of answer files that the agent must make, relative to the work folder. The agent gets a message when it stops while one of them does not exist. Use `[]` when the task only changes files that exist.
 - `context_files` is the list of work folder files that the model must read and hold together to do the task (rules, code to change). Use `app.zip:path` for a member of a zip. Do not list data files that a program must process.
 - Use `images` to list paths relative to `workspace/` to attach to the initial prompt. These tasks require an agent with image input support and a vision-capable endpoint. Agents without image input support skip them.

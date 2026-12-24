@@ -3,7 +3,6 @@
 import io
 import unittest
 
-from llm_bench.agents.base import Limits
 from llm_bench.runlog import RunLog, count
 from llm_bench.term import Painter, strip
 
@@ -30,16 +29,15 @@ class RunLogTest(unittest.TestCase):
         return self.out.getvalue().splitlines()
 
     def test_header_names_the_model_the_agent_and_the_limits(self) -> None:
-        self.log.header("tsundere-12b", "codex", "0.173.0", 20, Limits(max_steps=80, max_minutes=20, context_tokens=32768))
+        self.log.header("tsundere-12b", "codex", "0.173.0", 20, 32768, "20 min, 80 replies")
         text = self.out.getvalue()
         for part in ("tsundere-12b", "codex v0.173.0", "32,768", "20 runs", "20 min", "80 replies"):
             self.assertIn(part, text)
 
     def test_header_shows_the_reasoning_effort_when_the_model_has_one(self) -> None:
-        limits = Limits(max_steps=80, max_minutes=20, context_tokens=32768)
-        self.log.header("m", "codex", "1", 1, limits)
+        self.log.header("m", "codex", "1", 1, 32768, "20 min")
         self.assertNotIn("effort", self.out.getvalue())
-        self.log.header("m", "codex", "1", 1, limits, "high")
+        self.log.header("m", "codex", "1", 1, 32768, "20 min", "high")
         self.assertIn("reasoning effort high", self.out.getvalue())
 
     def test_count_uses_the_singular_for_one(self) -> None:

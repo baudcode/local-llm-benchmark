@@ -8,6 +8,11 @@ from llm_bench.models import AgentDef
 KINDS = {"builtin": BuiltinAgent, "codex": CodexAgent}
 
 
+def uses_token_and_reply_limits(kind: str) -> bool:
+    """Return whether this kind of agent honors token and reply limits."""
+    return getattr(KINDS[kind], "uses_token_and_reply_limits", False)
+
+
 def get_agent(definition: AgentDef) -> Agent:
     """Build the agent of a definition."""
     return KINDS[definition.kind](definition)

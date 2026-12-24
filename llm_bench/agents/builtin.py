@@ -20,6 +20,7 @@ from llm_bench.sandbox import CUT_MARK, Workspace, run_bash
 AGENT_VERSION = 7
 WARN_REPLIES_LEFT = 10
 WARN_SECONDS_LEFT = 180
+WARN_BUDGET_SHARE = 0.15
 START_CHARS_PER_TOKEN = 2.5
 REMOVED_NOTE = "\n(Older steps were removed to save space. Look at the files in the folder to see your progress.)"
 
@@ -299,10 +300,12 @@ def responses(model: ModelDef, messages: list[dict[str, object]], tools: list[di
             calls.append({"id": call_id, "type": "function", "function": {"name": name, "arguments": arguments}})
         elif item.get("type") == "message":
             content.extend(part.get("text", "") for part in item.get("content", []) if part.get("type") == "output_text")
-    usage = reply.get("usage") or {}
+    usage = reply.get("usage")
+    if not isinstance(usage, dict):
+        usage = {}
     return {
         "choices": [{"message": {"content": "\n".join(content), "tool_calls": calls}}],
-        "usage": {"prompt_tokens": usage.get("input_tokens", 0), "completion_tokens": usage.get("output_tokens", 0)},
+        "usage": {target: usage[source] for source, target in (("input_tokens", "prompt_tokens"), ("output_tokens", "completion_tokens")) if source in usage},
         "timings": reply.get("timings"),
     }
 
@@ -390,6 +393,30 @@ def add_user_text(messages: list[dict[str, object]], text: str) -> None:
         messages.append({"role": "user", "content": text})
 
 
+def budget_left(limits: Limits, stats: RunStats, seconds: float) -> str:
+    """Return what is left of the budget as text when a part of it is almost used, or an empty string.
+
+    The time is almost used when the larger of 3 minutes and 15 % of the time limit is left. The replies are almost
+    used when 10 or fewer are left, and the tokens when 15 % or less, or less than two of the largest prompts, are left.
+    """
+    minutes_left = max(0.0, limits.max_minutes * 60 - seconds) / 60
+    replies_left = None if limits.max_steps is None else limits.max_steps - stats.steps
+    used = stats.prompt_tokens + stats.completion_tokens
+    tokens_left = None if limits.max_tokens is None else max(0, limits.max_tokens - used)
+    low = minutes_left * 60 <= max(WARN_SECONDS_LEFT, WARN_BUDGET_SHARE * limits.max_minutes * 60)
+    low = low or (replies_left is not None and replies_left <= WARN_REPLIES_LEFT)
+    token_window = max(WARN_BUDGET_SHARE * (limits.max_tokens or 0), 2 * stats.max_prompt_tokens)
+    low = low or (tokens_left is not None and tokens_left <= token_window)
+    if not low:
+        return ""
+    parts = [f"{max(1, round(minutes_left))} minutes"]
+    if replies_left is not None:
+        parts.append(f"{replies_left} replies")
+    if tokens_left is not None:
+        parts.append(f"{tokens_left:,} tokens")
+    return " or ".join(parts)
+
+
 def _encode_image(path: Path) -> str:
     """Read an image file and return a data URL."""
     data = path.read_bytes()
@@ -410,10 +437,10 @@ def _image_path(workdir: Path, name: str) -> Path:
     return path
 
 
-def budget_warning(space: Workspace, replies_left: int) -> str:
-    """Build the one-time warning that the reply or time budget is almost used."""
+def budget_warning(space: Workspace, left: str) -> str:
+    """Build the one-time warning that the budget is almost used."""
     files = f" The task needs these answer files: {', '.join(space.outputs)}." if space.outputs else ""
-    return f"Warning: approximately {replies_left} replies or 3 minutes are left.{files} Save your result now, then call finish."
+    return f"Warning: approximately {left} are left.{files} Save your result now, then call finish."
 
 
 def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Path, progress: Progress) -> RunStats:
@@ -422,14 +449,14 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
     Args:
         space: Work folder, Python environment and answer files of the run.
         model: Model whose endpoint gets the requests.
-        limits: Reply limit, time limit and context size. The history is kept below the context, with room for one reply.
+        limits: Time limit, token and reply limits, and context size. The history is kept below the context, with room for one reply.
         transcript: File that gets one JSON line for each reply.
         progress: Receiver of each tool call, its result and each problem.
 
     Returns:
         Counters of the run.
     """
-    max_steps, max_minutes = limits.max_steps, limits.max_minutes
+    max_steps, max_minutes, max_tokens = limits.max_steps, limits.max_minutes, limits.max_tokens
     image_count = len(space.images or [])
     prompt_target = limits.context_tokens - model.max_reply_tokens - PROMPT_MARGIN_TOKENS - image_count * IMAGE_TOKENS
     if prompt_target <= 0:
@@ -460,23 +487,27 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
             {"role": "user", "content": (space.workdir / "INSTRUCTION.md").read_text()},
         ]
     silent = 0
+    warned_about_usage = False
     chars_per_token = START_CHARS_PER_TOKEN
     with transcript.open("w") as log:
         while True:
-            if stats.steps >= max_steps:
+            if max_steps is not None and stats.steps >= max_steps:
                 stats.stop_reason = "max_steps"
                 break
             if time.monotonic() >= deadline:
                 stats.stop_reason = "time_limit"
                 break
-            low = max_steps - stats.steps <= WARN_REPLIES_LEFT or deadline - time.monotonic() <= WARN_SECONDS_LEFT
-            if low and not stats.budget_warning:
+            if max_tokens is not None and stats.prompt_tokens + stats.completion_tokens >= max_tokens:
+                stats.stop_reason = "token_limit"
+                break
+            left = "" if stats.budget_warning else budget_left(limits, stats, time.monotonic() - start)
+            if left:
                 stats.budget_warning = True
-                progress.note(f"budget warning sent to the model: approximately {max_steps - stats.steps} replies or 3 minutes are left", warn=True)
+                progress.note(f"budget warning sent to the model: approximately {left} are left", warn=True)
                 if space.shopping is not None:
-                    add_user_text(messages, f"Warning: approximately {max_steps - stats.steps} replies or 3 minutes are left. Submit your offer and call finish now.")
+                    add_user_text(messages, f"Warning: approximately {left} are left. Submit your offer and call finish now.")
                 else:
-                    add_user_text(messages, budget_warning(space, max_steps - stats.steps))
+                    add_user_text(messages, budget_warning(space, left))
             fit_history(messages, int(prompt_target * chars_per_token))
             sent_chars = history_chars(messages)
             # Keep partial streamed output visible even if the request times out.
@@ -527,18 +558,31 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
             finally:
                 flush_delta()
             stats.steps += 1
-            usage = reply.get("usage") or {}
-            stats.prompt_tokens += int(usage.get("prompt_tokens", 0))
-            stats.max_prompt_tokens = max(stats.max_prompt_tokens, int(usage.get("prompt_tokens", 0)))
-            prompt_tokens = int(usage.get("prompt_tokens", 0))
+            usage = reply.get("usage")
+            if not isinstance(usage, dict):
+                usage = {}
+            prompt_tokens = usage.get("prompt_tokens")
+            completion_tokens = usage.get("completion_tokens")
+            if type(prompt_tokens) is not int or prompt_tokens < 0:
+                prompt_tokens = None
+            if type(completion_tokens) is not int or completion_tokens < 0:
+                completion_tokens = None
+            if max_tokens is not None and not warned_about_usage and (prompt_tokens is None or completion_tokens is None):
+                warned_about_usage = True
+                warning = "endpoint returned missing or incomplete token usage. The token limit may be exceeded."
+                progress.note(warning, warn=True)
+                log.write(json.dumps({"warning": warning}) + "\n")
+            prompt_tokens = prompt_tokens or 0
+            stats.prompt_tokens += prompt_tokens
+            stats.max_prompt_tokens = max(stats.max_prompt_tokens, prompt_tokens)
             text_prompt_tokens = prompt_tokens - image_count * IMAGE_TOKENS
             if prompt_tokens > 2000 and text_prompt_tokens > 0:
                 chars_per_token = min(chars_per_token, sent_chars / text_prompt_tokens)
-            stats.completion_tokens += int(usage.get("completion_tokens", 0))
+            stats.completion_tokens += completion_tokens or 0
             _record_timings(stats, reply.get("timings"))
             message = (reply.get("choices") or [{}])[0].get("message") or {}
             before = len(messages)
-            done = handle_reply(message, messages, space, stats, progress, f"reply {stats.steps} · prompt {int(usage.get('prompt_tokens', 0)):,} tokens")
+            done = handle_reply(message, messages, space, stats, progress, f"reply {stats.steps} · prompt {prompt_tokens:,} tokens")
             log.write(json.dumps({"step": stats.steps, "reasoning": message.get("reasoning_content"), "new_messages": messages[before:], "usage": usage}) + "\n")
             log.flush()
             if done:
@@ -555,6 +599,7 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
 class BuiltinAgent:
     """The agent of the harness."""
 
+    uses_token_and_reply_limits = True
     supports_images = True
 
     def __init__(self, definition: AgentDef) -> None:

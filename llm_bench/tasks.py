@@ -11,6 +11,7 @@ import tempfile
 import tomllib
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from sys import float_info
 
 from llm_bench import paths
 from llm_bench.clean import remove
@@ -31,6 +32,7 @@ class Task:
     context_files: tuple[str, ...]
     skip_reason: str = ""
     images: tuple[str, ...] = ()
+    agent_minutes: float = 0
 
 
 @dataclass
@@ -58,18 +60,34 @@ def load_task(task_id: str) -> Task:
     """
     path = paths.TASKS / task_id
     meta = tomllib.loads((path / "task.toml").read_text())
+    human_time = meta["human_minutes"]
+    if isinstance(human_time, (int, float)) and not -float_info.max <= human_time <= float_info.max:
+        raise ValueError(f"tasks/{task_id}/task.toml: human_minutes must be a finite number")
+    try:
+        human_minutes = int(human_time)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"tasks/{task_id}/task.toml: human_minutes must be a finite number") from exc
     return Task(
         id=task_id,
         path=path,
         topic=meta["topic"],
         title=meta["title"],
-        human_minutes=int(meta["human_minutes"]),
+        human_minutes=human_minutes,
         grade_timeout_s=int(meta.get("grade_timeout_s", 900)),
         outputs=tuple(meta.get("outputs", [])),
         context_files=tuple(meta.get("context_files", [])),
         skip_reason=meta.get("skip_reason", ""),
         images=tuple(meta.get("images", [])),
+        agent_minutes=_agent_minutes(task_id, meta),
     )
+
+
+def _agent_minutes(task_id: str, meta: dict[str, object]) -> float:
+    """Return the optional ``agent_minutes`` of a task, or 0 when the task has none."""
+    value = meta.get("agent_minutes", 0)
+    if "agent_minutes" in meta and (type(value) not in (int, float) or not 0 < value <= float_info.max):
+        raise ValueError(f"tasks/{task_id}/task.toml: agent_minutes must be a finite positive number")
+    return float(value)
 
 
 def task_ids(selector: str) -> list[str]:

@@ -102,6 +102,58 @@ class RunTest(unittest.TestCase):
         builtin.chat(dataclasses.replace(effort.model, reasoning_effort="low"), [{"role": "user", "content": "x"}])
         self.assertEqual(effort.requests[0]["reasoning_effort"], "low")
 
+    def test_token_limit_stops_the_run(self) -> None:
+        self.limits = Limits(max_steps=None, max_minutes=10, context_tokens=32768, max_tokens=2200)
+        echo = tool_reply("bash", {"command": "echo hi"}, 1000)
+        recorder, stats = self.run_with([echo, echo, echo, tool_reply("finish", {}, 1000)])
+        self.assertEqual((stats.stop_reason, stats.steps), ("token_limit", 3))
+        self.assertTrue(stats.budget_warning)
+        self.assertTrue(any(kind == "note" and "tokens are left" in text for kind, text, _ in recorder.events))
+
+    def test_token_usage_warning_is_once_per_run_with_a_token_limit(self) -> None:
+        write = tool_reply("write_file", {"path": "answer.txt", "content": "42"}, 1000)
+        del write["usage"]
+        finish = tool_reply("finish", {}, 900)
+        finish["usage"]["completion_tokens"] = None
+        for limit in (None, 2200):
+            with self.subTest(limit=limit):
+                self.limits = dataclasses.replace(self.limits, max_tokens=limit)
+                recorder, stats = self.run_with([write, finish])
+                self.assertEqual((stats.stop_reason, stats.prompt_tokens, stats.completion_tokens), ("finish", 900, 0))
+                warnings = [event for event in recorder.events if "incomplete token usage" in event[1]]
+                self.assertEqual(len(warnings), int(limit is not None))
+                if warnings:
+                    self.assertFalse(warnings[0][2])
+
+    def test_without_a_reply_limit_the_run_continues(self) -> None:
+        self.limits = Limits(max_steps=None, max_minutes=10, context_tokens=32768)
+        echo = tool_reply("bash", {"command": "echo hi"}, 100)
+        answer = tool_reply("write_file", {"path": "answer.txt", "content": "42"}, 100)
+        _, stats = self.run_with([answer] + [echo] * 44 + [tool_reply("finish", {}, 100)])
+        self.assertEqual((stats.stop_reason, stats.steps, stats.budget_warning), ("finish", 46, False))
+
+    def test_budget_left_uses_the_larger_of_3_minutes_and_15_percent_of_the_time(self) -> None:
+        limits = Limits(max_steps=None, max_minutes=60, context_tokens=32768)
+        stats = builtin.RunStats()
+        self.assertEqual(builtin.budget_left(limits, stats, 50 * 60), "")
+        self.assertEqual(builtin.budget_left(limits, stats, 52 * 60), "8 minutes")
+        short = Limits(max_steps=None, max_minutes=10, context_tokens=32768)
+        self.assertEqual(builtin.budget_left(short, stats, 6 * 60), "")
+        self.assertEqual(builtin.budget_left(short, stats, 7.5 * 60), "2 minutes")
+
+    def test_token_warning_comes_before_one_large_prompt_can_pass_the_limit(self) -> None:
+        limits = Limits(max_steps=None, max_minutes=60, context_tokens=32768, max_tokens=100000)
+        stats = builtin.RunStats(prompt_tokens=60000, max_prompt_tokens=25000)
+        self.assertEqual(builtin.budget_left(limits, stats, 60), "59 minutes or 40,000 tokens")
+        self.assertEqual(builtin.budget_left(limits, builtin.RunStats(prompt_tokens=60000, max_prompt_tokens=10000), 60), "")
+
+    def test_budget_left_names_each_limit_of_the_run(self) -> None:
+        limits = Limits(max_steps=20, max_minutes=60, context_tokens=32768, max_tokens=10000)
+        stats = builtin.RunStats(steps=12, prompt_tokens=8000, completion_tokens=600)
+        self.assertEqual(builtin.budget_left(limits, stats, 60), "59 minutes or 8 replies or 1,400 tokens")
+        warning = builtin.budget_warning(self.space, "8 minutes")
+        self.assertEqual(warning, "Warning: approximately 8 minutes are left. The task needs these answer files: answer.txt. Save your result now, then call finish.")
+
     def test_progress_shows_each_tool_call_and_its_result(self) -> None:
         recorder, stats = self.run_with([tool_reply("write_file", {"path": "answer.txt", "content": "42"}, 700), tool_reply("finish", {}, 900)])
         self.assertEqual(stats.stop_reason, "finish")
