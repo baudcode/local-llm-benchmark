@@ -90,6 +90,13 @@ class StreamingTest(unittest.TestCase):
         self.assertNotIn('stream_options', requests[1])
         self.assertEqual(reply['choices'][0]['message']['content'], 'answer')
 
+    def test_responses_stream_preserves_missing_usage_counts(self):
+        final = {"output": [], "usage": {"input_tokens": 10}}
+        model, _ = self.endpoint([{"type": "response.completed", "response": final}])
+        model = dataclasses.replace(model, api="responses")
+        reply = builtin.chat(model, [], on_delta=lambda *_: None)
+        self.assertEqual(reply["usage"], {"prompt_tokens": 10})
+
     def test_responses_stream_uses_final_output_and_usage(self):
         final = {'output': [{'type': 'function_call', 'call_id': 'c1', 'name': 'finish', 'arguments': '{}'}],
                  'usage': {'input_tokens': 10, 'output_tokens': 20}}

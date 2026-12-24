@@ -217,8 +217,13 @@ def run_models(args: argparse.Namespace) -> int:
     override = args.context_tokens if args.endpoint is None else None
     selections = [select(plan.definitions, name, args.agent, override) for name in plan.models]
     check_context_override(override, [model for model, _ in selections])
-    tasks = [load_task(t) for t in task_ids(plan.tasks) for _ in range(plan.runs)]
-    needs_endpoint = any(not task.skip_reason for task in tasks)
+    ids = task_ids(plan.tasks)
+    try:
+        tasks = [load_task(task_id) for task_id in ids]
+    except ValueError as exc:
+        raise DefinitionError(str(exc)) from exc
+    runs = [task for task in tasks for _ in range(plan.runs)]
+    needs_endpoint = any(not task.skip_reason for task in runs)
     width = shutil.get_terminal_size().columns if sys.stdout.isatty() else PIPE_WIDTH
     log = RunLog(sys.stdout, Painter(use_color(sys.stdout)), args.quiet, width)
     failed: list[str] = []
@@ -227,9 +232,15 @@ def run_models(args: argparse.Namespace) -> int:
             if needs_endpoint:
                 check_agent_version(plan, agent)
             kind = plan.definitions.agent(args.agent or model.agent).kind
-            digest = batch_digest(model, kind, task_ids(plan.tasks), plan.runs, plan.budget)
+            budget = plan.budget.effective(getattr(agent, "uses_token_and_reply_limits", False))
+            try:
+                for task in tasks:
+                    budget.limits(task, model.context_tokens)
+            except ValueError as exc:
+                raise DefinitionError(str(exc)) from exc
+            digest = batch_digest(model, kind, ids, plan.runs, plan.budget)
             with endpoint(model) if needs_endpoint else nullcontext(model) as active:
-                status = run_batch(tasks, active, agent, plan.budget, log, digest, sandbox=not args.no_sandbox)
+                status = run_batch(runs, active, agent, budget, log, digest, sandbox=not args.no_sandbox)
         except (DefinitionError, SandboxError) as exc:
             if len(selections) == 1:
                 raise

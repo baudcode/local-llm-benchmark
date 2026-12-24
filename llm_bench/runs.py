@@ -141,9 +141,8 @@ def run_model(task: Task, model: ModelDef, agent: Agent, limits: Limits, log: Ru
     log.info("transcript", str(transcript))
     log.info("python", str(env_dir) if env_dir else "no task environment")
     log.info("answer files", ", ".join(task.outputs) or "none; the task changes files that exist")
-    counts = getattr(agent, "uses_token_and_reply_limits", False)
     extra = (f", {limits.max_tokens:,} tokens" if limits.max_tokens else "") + (f", {limits.max_steps} replies" if limits.max_steps else "")
-    log.info("budget", f"{limits.max_minutes:g} min" + (extra if counts else ""))
+    log.info("budget", f"{limits.max_minutes:g} min" + extra)
     log.note(f"agent {agent.name} started")
     try:
         sandbox = tag.sandbox_backend != "none"
@@ -245,6 +244,8 @@ def run_batch(tasks: list[Task], model: ModelDef, agent: Agent, budget: Budget, 
             if task.topic == "shopping" and not task.skip_reason else task
             for task in tasks
         ]
+    counts = getattr(agent, "uses_token_and_reply_limits", False)
+    budget = budget.effective(counts)
     runnable = [task for task in tasks if not task.skip_reason]
     if not runnable:
         tag = BatchTag.of(budget, digest, 0)
@@ -253,7 +254,7 @@ def run_batch(tasks: list[Task], model: ModelDef, agent: Agent, budget: Budget, 
         log.summary("all selected tasks are skipped")
         return 0
     context_tokens = server_context(model)
-    counts = getattr(agent, "uses_token_and_reply_limits", False)
+    limits = {task.id: budget.limits(task, context_tokens) for task in runnable}
     log.header(model.name, agent.name, agent.version(), len(tasks), context_tokens, budget.describe(time_only=not counts), model.reasoning_effort)
     backend = sandbox_backend(sandbox)
     log.info("sandbox", backend)
@@ -272,7 +273,7 @@ def run_batch(tasks: list[Task], model: ModelDef, agent: Agent, budget: Budget, 
         if need.needed > context_tokens:
             skip_task(task, model, agent, context_tokens, log, tag, needed_tokens=need.needed)
             continue
-        outcomes.append(run_model(task, model, agent, budget.limits(task, context_tokens), log, tag))
+        outcomes.append(run_model(task, model, agent, limits[task.id], log, tag))
         if outcomes[-MAX_INVALID_IN_A_ROW:] == [None] * MAX_INVALID_IN_A_ROW:
             log.problem(f"stopped: {MAX_INVALID_IN_A_ROW} runs in a row are not valid. Correct the setup before you continue.")
             return 2

@@ -300,10 +300,12 @@ def responses(model: ModelDef, messages: list[dict[str, object]], tools: list[di
             calls.append({"id": call_id, "type": "function", "function": {"name": name, "arguments": arguments}})
         elif item.get("type") == "message":
             content.extend(part.get("text", "") for part in item.get("content", []) if part.get("type") == "output_text")
-    usage = reply.get("usage") or {}
+    usage = reply.get("usage")
+    if not isinstance(usage, dict):
+        usage = {}
     return {
         "choices": [{"message": {"content": "\n".join(content), "tool_calls": calls}}],
-        "usage": {"prompt_tokens": usage.get("input_tokens", 0), "completion_tokens": usage.get("output_tokens", 0)},
+        "usage": {target: usage[source] for source, target in (("input_tokens", "prompt_tokens"), ("output_tokens", "completion_tokens")) if source in usage},
         "timings": reply.get("timings"),
     }
 
@@ -485,6 +487,7 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
             {"role": "user", "content": (space.workdir / "INSTRUCTION.md").read_text()},
         ]
     silent = 0
+    warned_about_usage = False
     chars_per_token = START_CHARS_PER_TOKEN
     with transcript.open("w") as log:
         while True:
@@ -555,18 +558,31 @@ def run_agent(space: Workspace, model: ModelDef, limits: Limits, transcript: Pat
             finally:
                 flush_delta()
             stats.steps += 1
-            usage = reply.get("usage") or {}
-            stats.prompt_tokens += int(usage.get("prompt_tokens", 0))
-            stats.max_prompt_tokens = max(stats.max_prompt_tokens, int(usage.get("prompt_tokens", 0)))
-            prompt_tokens = int(usage.get("prompt_tokens", 0))
+            usage = reply.get("usage")
+            if not isinstance(usage, dict):
+                usage = {}
+            prompt_tokens = usage.get("prompt_tokens")
+            completion_tokens = usage.get("completion_tokens")
+            if type(prompt_tokens) is not int or prompt_tokens < 0:
+                prompt_tokens = None
+            if type(completion_tokens) is not int or completion_tokens < 0:
+                completion_tokens = None
+            if max_tokens is not None and not warned_about_usage and (prompt_tokens is None or completion_tokens is None):
+                warned_about_usage = True
+                warning = "endpoint returned missing or incomplete token usage. The token limit may be exceeded."
+                progress.note(warning, warn=True)
+                log.write(json.dumps({"warning": warning}) + "\n")
+            prompt_tokens = prompt_tokens or 0
+            stats.prompt_tokens += prompt_tokens
+            stats.max_prompt_tokens = max(stats.max_prompt_tokens, prompt_tokens)
             text_prompt_tokens = prompt_tokens - image_count * IMAGE_TOKENS
             if prompt_tokens > 2000 and text_prompt_tokens > 0:
                 chars_per_token = min(chars_per_token, sent_chars / text_prompt_tokens)
-            stats.completion_tokens += int(usage.get("completion_tokens", 0))
+            stats.completion_tokens += completion_tokens or 0
             _record_timings(stats, reply.get("timings"))
             message = (reply.get("choices") or [{}])[0].get("message") or {}
             before = len(messages)
-            done = handle_reply(message, messages, space, stats, progress, f"reply {stats.steps} · prompt {int(usage.get('prompt_tokens', 0)):,} tokens")
+            done = handle_reply(message, messages, space, stats, progress, f"reply {stats.steps} · prompt {prompt_tokens:,} tokens")
             log.write(json.dumps({"step": stats.steps, "reasoning": message.get("reasoning_content"), "new_messages": messages[before:], "usage": usage}) + "\n")
             log.flush()
             if done:

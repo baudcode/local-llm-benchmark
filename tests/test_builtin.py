@@ -110,6 +110,21 @@ class RunTest(unittest.TestCase):
         self.assertTrue(stats.budget_warning)
         self.assertTrue(any(kind == "note" and "tokens are left" in text for kind, text, _ in recorder.events))
 
+    def test_token_usage_warning_is_once_per_run_with_a_token_limit(self) -> None:
+        write = tool_reply("write_file", {"path": "answer.txt", "content": "42"}, 1000)
+        del write["usage"]
+        finish = tool_reply("finish", {}, 900)
+        finish["usage"]["completion_tokens"] = None
+        for limit in (None, 2200):
+            with self.subTest(limit=limit):
+                self.limits = dataclasses.replace(self.limits, max_tokens=limit)
+                recorder, stats = self.run_with([write, finish])
+                self.assertEqual((stats.stop_reason, stats.prompt_tokens, stats.completion_tokens), ("finish", 900, 0))
+                warnings = [event for event in recorder.events if "incomplete token usage" in event[1]]
+                self.assertEqual(len(warnings), int(limit is not None))
+                if warnings:
+                    self.assertFalse(warnings[0][2])
+
     def test_without_a_reply_limit_the_run_continues(self) -> None:
         self.limits = Limits(max_steps=None, max_minutes=10, context_tokens=32768)
         echo = tool_reply("bash", {"command": "echo hi"}, 100)

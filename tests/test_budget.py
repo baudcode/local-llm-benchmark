@@ -1,11 +1,14 @@
 """Time and token budget of each task."""
 
+import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
+from llm_bench import paths
 from llm_bench.budget import DEFAULT_TOKENS_PER_MINUTE, MIN_TASK_MINUTES, Budget
-from llm_bench.tasks import Task
+from llm_bench.tasks import Task, load_task
 
 TASK = Task(id="t", path=Path("."), topic="x", title="T", human_minutes=15, grade_timeout_s=60, outputs=(), context_files=())
 
@@ -75,6 +78,17 @@ class AgentMinutesTest(unittest.TestCase):
         for bad in (0, -3, "20", True):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 _agent_minutes("t", {"agent_minutes": bad})
+
+    def test_task_metadata_rejects_nonfinite_times(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(paths, "TASKS", Path(tmp)):
+            task_dir = Path(tmp) / "t"
+            task_dir.mkdir()
+            for value in ("nan", "inf", "-inf", "1e999"):
+                for key, times in (("human_minutes", f"human_minutes = {value}"), ("agent_minutes", f"human_minutes = 10\nagent_minutes = {value}")):
+                    with self.subTest(key=key, value=value):
+                        (task_dir / "task.toml").write_text(f'title = "T"\ntopic = "x"\n{times}\n')
+                        with self.assertRaisesRegex(ValueError, key):
+                            load_task("t")
 
 
 if __name__ == "__main__":

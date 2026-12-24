@@ -5,9 +5,11 @@ import json
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from sys import float_info
 
 from llm_bench import paths
-from llm_bench.budget import DEFAULT_TIME_FACTOR, Budget
+from llm_bench.agents import uses_token_and_reply_limits
+from llm_bench.budget import DEFAULT_TIME_FACTOR, FIXED_BUDGET_MAX_STEPS, Budget
 from llm_bench.models import DEFAULT_REPLY_TOKENS, DefinitionError, Definitions, ModelDef, load_definitions, parse_definitions
 from llm_bench.tasks import load_task, task_ids
 
@@ -32,7 +34,13 @@ def batch_digest(model: ModelDef, agent_kind: str, tasks: list[str], runs: int, 
     llama = model.llama
     launch = {"setup": [llama.setup.name, *llama.setup.args], "model": llama.hf_repo or llama.model_path, "args": llama.args, "context_tokens": llama.context_tokens} if llama else None
     settings = {"model_id": model.model_id, "base_url": model.base_url, "codex_login": bool(model.codex_login), "context_tokens": model.context_tokens, "llama": launch}
-    settings |= {"reasoning_effort": model.reasoning_effort, "agent": agent_kind, "tasks": tasks, "runs": runs} | budget.digest_fields([load_task(task) for task in tasks if (paths.TASKS / task / "task.toml").is_file()])
+    counts = uses_token_and_reply_limits(agent_kind)
+    task_defs = [load_task(task) for task in tasks if (paths.TASKS / task / "task.toml").is_file()]
+    limits = budget.effective(counts).digest_fields(task_defs)
+    if not counts and budget.max_minutes is not None:
+        # Published fixed-budget Codex batches used this value in their digest.
+        limits["max_steps"] = FIXED_BUDGET_MAX_STEPS
+    settings |= {"reasoning_effort": model.reasoning_effort, "agent": agent_kind, "tasks": tasks, "runs": runs} | limits
     if agent_kind == "builtin" and model.max_reply_tokens != DEFAULT_REPLY_TOKENS:
         settings["max_reply_tokens"] = model.max_reply_tokens
     if agent_kind == "builtin" and model.api == "responses":
@@ -79,8 +87,8 @@ def _run_table(where: str, data: dict[str, object]) -> dict[str, object]:
         if key in table and (type(table[key]) is not int or table[key] < 0):
             raise DefinitionError(f"{where}: {key} must be 0 or a positive integer")
     for key in ("max_minutes", "time_factor"):
-        if key in table and (type(table[key]) not in (int, float) or table[key] <= 0):
-            raise DefinitionError(f"{where}: {key} must be a positive number")
+        if key in table and (type(table[key]) not in (int, float) or not 0 < table[key] <= float_info.max):
+            raise DefinitionError(f"{where}: {key} must be a finite positive number")
     for key in ("description", "tasks", "agent_version"):
         if not isinstance(table.get(key, ""), str):
             raise DefinitionError(f"{where}: {key} must be a string")

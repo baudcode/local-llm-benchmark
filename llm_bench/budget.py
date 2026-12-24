@@ -6,7 +6,9 @@ endpoints. A fixed ``max_minutes`` gives each task the same time, as before: the
 ``max_steps`` is set (0 turns it off), and the token limit is off unless ``tokens_per_minute`` is set.
 """
 
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, replace
+from sys import float_info
 
 from llm_bench.agents.base import Limits
 from llm_bench.tasks import Task
@@ -37,14 +39,18 @@ class Budget:
 
     def check(self) -> None:
         """Raise ValueError when a value is not valid."""
-        if self.time_factor <= 0:
-            raise ValueError("time_factor must be a positive number")
-        if self.max_minutes is not None and self.max_minutes <= 0:
-            raise ValueError("max_minutes must be a positive number")
-        if self.max_steps is not None and self.max_steps < 0:
+        if not 0 < self.time_factor <= float_info.max:
+            raise ValueError("time_factor must be a finite positive number")
+        if self.max_minutes is not None and not 0 < self.max_minutes <= float_info.max:
+            raise ValueError("max_minutes must be a finite positive number")
+        if self.max_steps is not None and (type(self.max_steps) is not int or self.max_steps < 0):
             raise ValueError("max_steps must be 0 or a positive integer")
-        if self.tokens_per_minute is not None and self.tokens_per_minute < 0:
+        if self.tokens_per_minute is not None and (type(self.tokens_per_minute) is not int or self.tokens_per_minute < 0):
             raise ValueError("tokens_per_minute must be 0 or a positive integer")
+
+    def effective(self, uses_token_and_reply_limits: bool) -> "Budget":
+        """Return the budget with any limits the agent ignores disabled."""
+        return self if uses_token_and_reply_limits else replace(self, max_steps=0, tokens_per_minute=0)
 
     @property
     def step_limit(self) -> int | None:
@@ -62,15 +68,34 @@ class Budget:
 
     def minutes(self, task: Task) -> float:
         """Return the time limit of one run of a task, without grading."""
+        self.check()
         if self.max_minutes is not None:
-            return float(self.max_minutes)
-        base = task.agent_minutes or task.human_minutes
-        return max(MIN_TASK_MINUTES, base * self.time_factor)
+            minutes = float(self.max_minutes)
+        else:
+            base = task.agent_minutes or task.human_minutes
+            try:
+                scaled = base * float(self.time_factor)
+            except OverflowError as exc:
+                raise ValueError(f"{task.id}: derived time limit in minutes must be finite") from exc
+            if not math.isfinite(scaled):
+                raise ValueError(f"{task.id}: derived time limit in minutes must be finite")
+            minutes = max(MIN_TASK_MINUTES, scaled)
+        if not math.isfinite(minutes * 60):
+            raise ValueError(f"{task.id}: derived time limit in seconds must be finite")
+        return minutes
 
     def limits(self, task: Task, context_tokens: int) -> Limits:
         """Return the limits of one run of a task."""
         minutes = self.minutes(task)
-        max_tokens = int(minutes * self.token_rate) if self.token_rate else None
+        max_tokens = None
+        if self.token_rate:
+            try:
+                tokens = minutes * self.token_rate
+            except OverflowError as exc:
+                raise ValueError(f"{task.id}: derived token limit must be finite") from exc
+            if not math.isfinite(tokens):
+                raise ValueError(f"{task.id}: derived token limit must be finite")
+            max_tokens = int(tokens)
         return Limits(max_steps=self.step_limit, max_minutes=minutes, context_tokens=context_tokens, max_tokens=max_tokens)
 
     def digest_fields(self, tasks: list[Task]) -> dict[str, object]:
@@ -80,6 +105,7 @@ class Budget:
             tasks: Tasks of the batch. With a task budget, the time limit of each task is in the fields, so a change
                 of ``human_minutes`` or ``agent_minutes`` changes the digest.
         """
+        self.check()
         fields: dict[str, object] = {"max_steps": self.step_limit, "max_minutes": None if self.max_minutes is None else float(self.max_minutes)}
         if self.max_minutes is None:
             fields["time_factor"] = float(self.time_factor)

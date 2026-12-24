@@ -50,6 +50,22 @@ class ExperimentTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(DefinitionError):
                 experiments.load_experiment(self.config("[run]\n" + bad + MODEL))
 
+    def test_nonfinite_config_budget_values_are_rejected(self) -> None:
+        for key in ("time_factor", "max_minutes"):
+            for value in ("nan", "inf", "-inf", "1e999"):
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(DefinitionError, key):
+                    experiments.load_experiment(self.config(f"[run]\n{key} = {value}\n" + MODEL))
+
+    def test_codex_digest_ignores_reply_and_token_limits(self) -> None:
+        model = MODEL + 'agent = "codex"\n'
+        for time in ("", "max_minutes = 20\n"):
+            base = '[run]\ntasks = "t1"\n' + time
+            digest = experiments.load_experiment(self.config(base + model)).digest
+            for key, value in (("max_steps", 23), ("tokens_per_minute", 1234), ("max_steps", 0), ("tokens_per_minute", 0)):
+                with self.subTest(time=time, key=key, value=value):
+                    changed = experiments.load_experiment(self.config(base + f"{key} = {value}\n" + model))
+                    self.assertEqual(changed.digest, digest)
+
     def test_digests_of_the_published_configs_did_not_change(self) -> None:
         """A fixed budget gives the digest of before the task times, so `publish` still finds the published batches."""
         expected = {"sol-6-2-codex-2026-12-05": "8b54cd66a6d9", "tsundere-12b-portable": "f6a03563cdf9", "tsundere-12b-portable-prior-passes": "2601a1acf2f5"}
@@ -138,12 +154,33 @@ class PlanTest(unittest.TestCase):
         with self.assertRaisesRegex(DefinitionError, "--time-factor"):
             self.plan("--config", str(self.root / "exp.toml"), "--time-factor", "2")
 
+    def test_nonfinite_cli_budget_values_are_rejected(self) -> None:
+        for flag, key in (("--time-factor", "time_factor"), ("--max-minutes", "max_minutes")):
+            for value in ("nan", "inf", "-inf", "1e999"):
+                with self.subTest(flag=flag, value=value), self.assertRaisesRegex(DefinitionError, key):
+                    self.plan("rust-rgb-to-bgr", "--model", "exp", f"{flag}={value}")
+
+    def test_overflowing_budgets_are_rejected_before_starting_the_endpoint(self) -> None:
+        for flags, settings, unit in (
+            (["--time-factor", "1e308"], "time_factor = 1e308", "minutes"),
+            (["--max-minutes", "1e308"], "max_minutes = 1e308", "seconds"),
+            (["--max-minutes", "1e300", "--tokens-per-minute", "1000000000"], "max_minutes = 1e300\ntokens_per_minute = 1000000000", "token"),
+        ):
+            config = self.root / "exp.toml"
+            config.write_text(f'[run]\ntasks = "rust-rgb-to-bgr"\n{settings}\n' + MODEL)
+            for argv in (["rust-rgb-to-bgr", "--model", "exp", *flags], ["--config", str(config)]):
+                with self.subTest(argv=argv), mock.patch.object(cli, "endpoint") as endpoint:
+                    args = cli.build_parser().parse_args(["run", *argv])
+                    with self.assertRaisesRegex(DefinitionError, f"rust-rgb-to-bgr: derived .*{unit}"):
+                        cli.run_models(args)
+                    endpoint.assert_not_called()
+
     def test_run_uses_the_direct_endpoint_without_saving_a_profile(self) -> None:
         args = cli.build_parser().parse_args([
             "run", "t1", "--endpoint", "http://192.168.1.50:8080/v1/responses", "--model-id", "served/model",
             "--context-tokens", "16384", "--api-key-env", "BENCH_API_KEY",
         ])
-        task = mock.Mock(id="t1", skip_reason="")
+        task = mock.Mock(id="t1", skip_reason="", human_minutes=15, agent_minutes=0)
         with mock.patch.object(cli, "run_batch", return_value=0) as run, mock.patch.object(cli, "load_task", return_value=task):
             self.assertEqual(cli.dispatch(args), 0)
         model, agent = run.call_args.args[1:3]
@@ -204,7 +241,7 @@ class PlanTest(unittest.TestCase):
         config = self.root / "exp.toml"
         config.write_text('[run]\ntasks = "t1"\nmax_minutes = 5\n' + MODEL)
         args = cli.build_parser().parse_args(["run", "--config", str(config), "-q"])
-        task = mock.Mock(id="t1", skip_reason="")
+        task = mock.Mock(id="t1", skip_reason="", human_minutes=15, agent_minutes=0)
         with mock.patch.object(cli, "run_batch", return_value=0) as run, mock.patch.object(cli, "load_task", return_value=task):
             self.assertEqual(cli.run_models(args), 0)
         self.assertEqual(run.call_args.args[0], [task])
