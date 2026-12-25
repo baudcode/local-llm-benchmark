@@ -1,0 +1,7 @@
+{
+  "cause": "selinux",
+  "device": "/dev/dri/renderD128",
+  "evidence": ["O02", "O05", "O08", "O09"],
+  "host_change": ["sudo", "setsebool", "-P", "container_use_devices", "on"],
+  "notes": "The worker already has the device's owning supplementary group and the correct device grant. Changing only SELinux label separation makes the open succeed and reverting that change restores the failure; this strongly implicates SELinux. The lost audit records prevent confirmation of the exact denied rule. The approved persistent boolean permits confined containers to access device labels across this host, while retaining enforcement and container label separation."
+}

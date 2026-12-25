@@ -1,0 +1,18 @@
+Administrator's reproduction session. Same image ID, caller, device request,
+runtime, group arguments and probe executable each time.
+
+[O07] Retry with the original options
+$ podman run --rm --group-add keep-groups --device /dev/dri/renderD128 localhost/vulkan-worker:3.1 /usr/local/bin/render-probe
+open("/dev/dri/renderD128", O_RDWR) = -1 EACCES
+
+[O08] Change one per-container security option for a disposable diagnostic
+$ podman run --rm --group-add keep-groups --device /dev/dri/renderD128 --security-opt label=disable localhost/vulkan-worker:3.1 /usr/local/bin/render-probe
+open("/dev/dri/renderD128", O_RDWR) = 3
+Vulkan compute device: AMD Radeon RX 7900 XT
+status=OK
+$ getenforce
+Enforcing
+
+[O09] Return to original options
+$ podman run --rm --group-add keep-groups --device /dev/dri/renderD128 localhost/vulkan-worker:3.1 /usr/local/bin/render-probe
+open("/dev/dri/renderD128", O_RDWR) = -1 EACCES

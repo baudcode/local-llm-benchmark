@@ -1,0 +1,6 @@
+topic = "systems-debugging"
+title = "GPU container startup incident, tier 2"
+human_minutes = 10
+grade_timeout_s = 15
+outputs = ["answer.json"]
+context_files = ["startup.txt", "host.txt", "experiments.txt"]

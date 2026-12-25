@@ -1,0 +1,36 @@
+[N36-01] 08:31:52 — rootless Podman, crun, user graphics
+$ podman run --rm --device /dev/dri/renderD129 localhost/render:2.0 /usr/local/bin/render-probe
+open("/dev/dri/renderD129", O_RDWR) = -1 EACCES
+fatal: no usable compute device
+exit status 2
+
+[N36-02] Host login and node device permissions
+$ id
+uid=1005(graphics) gid=1005(graphics) groups=1005(graphics),109(render)
+$ ls -lZ /dev/dri/renderD129
+crw-rw----. 1 root render system_u:object_r:dri_device_t:s0 226, 129 /dev/dri/renderD129
+$ getent group render
+render:x:109:graphics
+$ /usr/local/bin/render-probe
+open("/dev/dri/renderD129", O_RDWR) = 3
+status=OK
+
+[N36-03] Credentials and mapping from container diagnostic
+process host UID=1005, primary GID=1005, supplementary GIDs=[]
+device host UID=0, GID=109, mode=0660, major/minor=226:129
+ProcessLabel=system_u:system_r:container_t:s0:c75,c89
+Runtime device grant: c 226:129 rwm
+
+[N36-04] One change at a time (same image and same host device)
+$ podman run --rm --device /dev/dri/renderD129 --security-opt label=disable localhost/render:2.0 /usr/local/bin/render-probe
+open("/dev/dri/renderD129", O_RDWR) = -1 EACCES
+$ podman run --rm --device /dev/dri/renderD129 --group-add keep-groups localhost/render:2.0 /usr/local/bin/render-probe
+open("/dev/dri/renderD129", O_RDWR) = 3
+AMD compute device initialized
+status=OK
+
+[N36-05] Security status
+$ getenforce
+Enforcing
+$ getsebool container_use_devices
+container_use_devices --> on

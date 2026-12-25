@@ -1,0 +1,8 @@
+{
+  "cause": "selinux",
+  "audit_id": 1222,
+  "device": "/dev/nvidiactl",
+  "evidence": ["O01", "O06", "O08", "O09"],
+  "activation": [["sudo", "systemctl", "daemon-reload"], ["sudo", "systemctl", "restart", "worker.service"]],
+  "notes": "Audit serial 1222 matches the worker PID and process context, records a denied GPU control device open, and has permissive=0. Serial 1220 is a different process and file; serial 1221 is permissive and the open succeeded. The existing site_gpu_worker_t policy and the successful confined probe support selecting that type in the Quadlet. After deployment, check worker.service status, its journal, the process label and GPU-backed readiness while getenforce still reports Enforcing."
+}

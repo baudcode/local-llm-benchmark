@@ -1,0 +1,21 @@
+Case 4916 — render-03; user renderer; rootless Podman 5.4 with crun
+
+[O01] The original launch
+$ podman run --rm --group-add keep-groups --device /dev/dri/renderD128 localhost/vulkan-worker:3.1 /usr/local/bin/render-probe
+render-probe: open("/dev/dri/renderD128", O_RDWR) = -1 EACCES (Permission denied)
+render-probe: unable to initialize Vulkan compute device
+$ echo $?
+2
+
+[O02] Device and credential snapshot from the same container's diagnostic entry point
+process UID as seen on host: 1002
+process supplementary GIDs as seen on host: 1002, 107, 985
+process label: system_u:system_r:container_t:s0:c38,c209
+device node inside container: /dev/dri/renderD128
+device major/minor: 226:128
+host device owner UID/GID: 0:107
+device mode: 0660
+
+[O03] Runtime's recorded device access configuration
+/dev/dri/renderD128 -> /dev/dri/renderD128, type=c, major=226, minor=128, access=rwm
+No errors applying the OCI device setup.

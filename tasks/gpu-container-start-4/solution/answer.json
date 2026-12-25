@@ -1,0 +1,30 @@
+{
+  "node-17": {
+    "cause": "selinux",
+    "evidence": ["N17-01", "N17-03", "N17-04"],
+    "next_step": "review_policy",
+    "target": "/dev/nvidia-uvm",
+    "notes": "The failed open and enforcing device AVC match the worker PID; the device exists and ordinary mode and device grant permit access. Request a confined policy review for this node."
+  },
+  "node-28": {
+    "cause": "device_request",
+    "evidence": ["N28-01", "N28-02", "N28-04"],
+    "next_step": "correct_device_request",
+    "target": "nvidia.com/gpu=GPU-113330aa-2cee-4ee3-942d-a0b1bc65a662",
+    "notes": "The runtime fails before launching the application. Index 1 is absent after the replacement; the assigned GPU's UUID-qualified CDI name is available and the index-0 probe succeeds under normal isolation."
+  },
+  "node-36": {
+    "cause": "unix_permissions",
+    "evidence": ["N36-02", "N36-03", "N36-04"],
+    "next_step": "retain_host_groups",
+    "target": 109,
+    "notes": "The device requires membership in the render group, which is absent from the container process. Keeping caller groups repairs the probe with normal isolation. Turning off label separation alone did not help."
+  },
+  "node-49": {
+    "cause": "undetermined",
+    "evidence": ["N49-01", "N49-02", "N49-03"],
+    "next_step": "collect_diagnostics",
+    "target": "unknown",
+    "notes": "The generic NVML error is compatible with several failure mechanisms. Collect current host GPU status, the launch and device configuration, process credentials and labels, kernel/audit records, and a controlled in-container reproduction before applying a change."
+  }
+}

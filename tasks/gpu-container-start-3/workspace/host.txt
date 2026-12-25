@@ -1,0 +1,37 @@
+[O07] Host baseline, collected immediately after the failure
+$ nvidia-smi --query-gpu=index,name,driver_version --format=csv,noheader
+0, NVIDIA A10, 570.124.04
+$ nvidia-ctk cdi list
+nvidia.com/gpu=0
+nvidia.com/gpu=all
+$ getenforce
+Enforcing
+$ getsebool container_use_devices
+container_use_devices --> off
+
+[O08] Site policy inventory (maintained by the security team)
+$ semodule -l | grep site
+site_inference
+site_monitoring
+$ seinfo -t site_gpu_worker_t -x
+   site_gpu_worker_t
+      container_domain
+      domain
+$ sesearch -A -s site_gpu_worker_t -t xserver_misc_device_t -c chr_file
+allow site_gpu_worker_t xserver_misc_device_t:chr_file { getattr ioctl open read write };
+$ sesearch -A -s container_t -t xserver_misc_device_t -c chr_file
+allow container_t xserver_misc_device_t:chr_file { getattr ioctl open read write }; [ container_use_devices ]:False
+
+The security team approves site_gpu_worker_t for the inference worker. The
+installed site module preserves normal container MCS isolation and grants the
+additional access this GPU workload needs.
+
+[O09] Administrator's disposable test using the current image and GPU
+$ podman run --rm --device=nvidia.com/gpu=0 --security-opt label=type:site_gpu_worker_t localhost/compute-worker:2.4 nvidia-smi
+GPU 0: NVIDIA A10
+$ echo $?
+0
+Probe process label captured during the run:
+system_u:system_r:site_gpu_worker_t:s0:c113,c418
+$ getenforce
+Enforcing

@@ -1,0 +1,8 @@
+{
+  "cause": "selinux",
+  "device": "/dev/nvidiactl",
+  "evidence": ["O01", "O04", "O05"],
+  "retry_args": ["--security-opt", "label=disable"],
+  "label_separation": "disabled",
+  "notes": "The host GPU responds to NVML and the node is present with ordinary read/write permission. The matching enforcing AVC and failed open show that container_t cannot access the GPU control device. The disposable retry turns off SELinux label separation for that container, reducing its isolation while leaving host enforcement on. Use a reviewed confined policy for a permanent deployment."
+}

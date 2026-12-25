@@ -1,0 +1,24 @@
+[N28-01] 08:23:41 — deployment failed before starting the process
+$ podman run --rm --device nvidia.com/gpu=1 localhost/infer:4.2 /usr/local/bin/serve
+Error: setting up CDI devices: unresolvable CDI devices nvidia.com/gpu=1
+exit status 125
+
+[N28-02] Hardware inventory after a card replacement
+$ nvidia-smi --query-gpu=index,uuid,name --format=csv,noheader
+0, GPU-113330aa-2cee-4ee3-942d-a0b1bc65a662, NVIDIA A10
+$ nvidia-ctk cdi list
+nvidia.com/gpu=0
+nvidia.com/gpu=GPU-113330aa-2cee-4ee3-942d-a0b1bc65a662
+nvidia.com/gpu=all
+Scheduler updated assignment: GPU-113330aa-2cee-4ee3-942d-a0b1bc65a662 (index 0)
+
+[N28-03] Audit extract
+08:21:19: type=AVC msg=audit(1767428479.170:31): avc: denied { write } for pid=7460 comm="logger" path="/var/log/old.log" scontext=system_u:system_r:container_t:s0:c78,c95 tcontext=system_u:object_r:var_log_t:s0 tclass=file permissive=0
+08:23:41: audit search for the failed container's launch returned no matching AVC records.
+$ getenforce
+Enforcing
+
+[N28-04] Administrator's comparison, keeping the default security options
+$ podman run --rm --device nvidia.com/gpu=0 localhost/infer:4.2 nvidia-smi
+GPU 0: NVIDIA A10
+exit status 0
