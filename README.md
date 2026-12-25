@@ -8,6 +8,8 @@ Local LLM Benchmarks compares coding models and agents on real programming tasks
 
 The suite includes 22 published tasks. Each task below links to the instructions the agent receives.
 
+The four [GPU container troubleshooting benchmarks](docs/gpu-container-benchmarks.md) cover SELinux device access failures, diagnosis from controlled experiments, confined service repair and mixed-cause incident triage. They use frozen Linux incident captures and deterministic grading.
+
 The experimental [Cortex-M0+ division benchmarks](tasks/arm-thumb-udivmod/README.md) cover three independent stages and a complete unsigned-division implementation. They report partial credit and modeled cycles and require Clang with ARM support, ld.lld and uv.
 
 The built-in agent can tackle [eight hardware shopping tasks](docs/hardware-search.md) spanning frozen markets from GPU selection to tower assembly.

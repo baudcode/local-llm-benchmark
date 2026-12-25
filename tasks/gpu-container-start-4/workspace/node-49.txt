@@ -1,0 +1,18 @@
+[N49-01] 08:46:50 — remote service report
+worker: Failed to initialize NVML: Unknown Error
+systemd: inference.service: Main process exited, status=1/FAILURE
+The collector lost the original command and runtime inspection.
+
+[N49-02] Latest host inventory in the ticket
+2026-01-02 18:02:11: nvidia-smi reported one NVIDIA A10.
+No host GPU checks from the current incident were retained.
+
+[N49-03] OS and security information from machine registration
+Distribution: Rocky Linux 9
+Default installation mode: enforcing
+Current getenforce output unavailable; no audit or kernel logs from this node.
+
+[N49-04] Operator recollection
+"Something was updated during the maintenance window."
+Toolkit, driver and runtime versions before and after the update are unavailable.
+No controlled retry was performed.

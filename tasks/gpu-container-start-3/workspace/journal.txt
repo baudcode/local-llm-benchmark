@@ -1,0 +1,24 @@
+Case 5028 — shared compute-12, Podman 5.4, system Quadlet
+Source unit: /etc/containers/systemd/worker.container
+Generated systemd service: worker.service
+The previous host had the same image, GPU assignment and worker arguments.
+
+[O01] Current restart attempt
+Jan 01 10:17:21 compute-12 systemd[1]: Starting worker.service - Inference worker...
+Jan 01 10:17:22 compute-12 podman[8041]: container create be3a50cc8a72 (name=worker)
+Jan 01 10:17:22 compute-12 worker[8059]: PID 8059 (host namespace); GPU index=0, listening on 0.0.0.0:9000
+Jan 01 10:17:22 compute-12 worker[8059]: GPU startup: NVML initialization failed: Insufficient Permissions
+Jan 01 10:17:22 compute-12 systemd[1]: worker.service: Main process exited, code=exited, status=1/FAILURE
+Jan 01 10:17:22 compute-12 systemd[1]: worker.service: Failed with result 'exit-code'.
+
+[O02] Inspect data captured before cleanup
+Name=worker
+Image=localhost/compute-worker:2.4
+ProcessLabel=system_u:system_r:container_t:s0:c47,c108
+HostConfig.Privileged=false
+Configured device request: nvidia.com/gpu=0
+Mounted device: /dev/nvidiactl (195:255), rwm
+
+[O03] Previous incident in the same journal
+Dec 30 18:31:02 compute-12 podman[3112]: Error: setting up CDI devices: unresolvable CDI devices nvidia.com/gpu=2
+Dec 30 18:31:11 compute-12 systemd[1]: batch-test.service: Failed with result 'exit-code'.

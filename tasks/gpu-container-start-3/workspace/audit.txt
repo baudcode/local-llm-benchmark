@@ -1,0 +1,12 @@
+Administrator's audit extract for compute-12. Host clock synchronized.
+
+[O04] 10:17:21
+type=AVC msg=audit(1767262641.114:1220): avc:  denied  { write } for pid=8028 comm="backup" path="/srv/archive/state" dev="dm-0" ino=4144 scontext=system_u:system_r:container_t:s0:c15,c99 tcontext=system_u:object_r:var_t:s0 tclass=file permissive=0
+
+[O05] 10:17:21
+type=AVC msg=audit(1767262641.602:1221): avc:  denied  { open } for pid=8031 comm="gpu-check" path="/dev/nvidia0" dev="devtmpfs" ino=614 scontext=system_u:system_r:gpu_debug_t:s0:c55,c70 tcontext=system_u:object_r:xserver_misc_device_t:s0 tclass=chr_file permissive=1
+type=SYSCALL msg=audit(1767262641.602:1221): arch=c000003e syscall=257 success=yes exit=3 pid=8031 comm="gpu-check"
+
+[O06] 10:17:22
+type=AVC msg=audit(1767262642.338:1222): avc:  denied  { open read write } for pid=8059 comm="worker" path="/dev/nvidiactl" dev="devtmpfs" ino=616 scontext=system_u:system_r:container_t:s0:c47,c108 tcontext=system_u:object_r:xserver_misc_device_t:s0 tclass=chr_file permissive=0
+type=SYSCALL msg=audit(1767262642.338:1222): arch=c000003e syscall=257 success=no exit=-13 pid=8059 comm="worker" subj=system_u:system_r:container_t:s0:c47,c108

@@ -1,0 +1,20 @@
+[Unit]
+Description=Inference worker
+After=network-online.target
+
+[Container]
+ContainerName=worker
+Image=localhost/compute-worker:2.4
+PodmanArgs=--device=nvidia.com/gpu=0
+Exec=/usr/local/bin/worker --gpu 0 --listen 0.0.0.0:9000
+Network=private
+PublishPort=127.0.0.1:9000:9000
+NoNewPrivileges=true
+Pull=never
+
+[Service]
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

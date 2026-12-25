@@ -1,0 +1,26 @@
+[O04] Host rendering check, same UID as the rootless container owner
+$ id
+uid=1002(renderer) gid=1002(renderer) groups=1002(renderer),107(render),985(video)
+$ /usr/local/bin/render-probe
+open("/dev/dri/renderD128", O_RDWR) = 3
+Vulkan compute device: AMD Radeon RX 7900 XT
+status=OK
+
+[O05] Host device and policy snapshot
+$ ls -lZ /dev/dri/renderD128
+crw-rw----. 1 root render system_u:object_r:dri_device_t:s0 226, 128 /dev/dri/renderD128
+$ getenforce
+Enforcing
+$ getsebool -a | grep -E '^container_(connect_any|use_cephfs|use_devices|use_nfs)'
+container_connect_any --> on
+container_use_cephfs --> off
+container_use_devices --> off
+container_use_nfs --> off
+
+[O06] Audit collector status
+$ sudo auditctl -s
+enabled 1
+failure 1
+lost 258
+backlog 0
+The incident time interval was not retained by the log collector.

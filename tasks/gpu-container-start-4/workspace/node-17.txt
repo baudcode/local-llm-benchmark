@@ -1,0 +1,30 @@
+[N17-01] 08:12:09 — deployed command and result
+$ podman run --rm --device nvidia.com/gpu=0 localhost/infer:4.2 /usr/local/bin/serve
+cuda init: operation failed: system error
+fatal: GPU backend is unavailable
+exit status 1
+Application trace: pid=10283 (host PID); openat(AT_FDCWD, "/dev/nvidia-uvm", O_RDWR) = -1 EACCES
+
+[N17-02] Host control
+$ nvidia-smi --query-gpu=index,name --format=csv,noheader
+0, NVIDIA RTX 5000 Ada Generation
+$ nvidia-ctk cdi list
+nvidia.com/gpu=0
+nvidia.com/gpu=all
+
+[N17-03] Device snapshot from the failed run
+/dev/nvidia-uvm char device 511:0; mode 0666; no ACL
+Host type: xserver_misc_device_t
+Container ProcessLabel=system_u:system_r:container_t:s0:c215,c447
+Recorded device request and runtime grant for 511:0: rwm
+
+[N17-04] Audit extract, same host
+08:10:17: type=AVC msg=audit(1767427817.201:201): avc: denied { read } for pid=10081 comm="scanner" path="/etc/shadow" scontext=system_u:system_r:container_t:s0:c12,c88 tcontext=system_u:object_r:shadow_t:s0 tclass=file permissive=0
+08:12:09: type=AVC msg=audit(1767427929.449:208): avc: denied { open read write } for pid=10283 comm="serve" path="/dev/nvidia-uvm" scontext=system_u:system_r:container_t:s0:c215,c447 tcontext=system_u:object_r:xserver_misc_device_t:s0 tclass=chr_file permissive=0
+type=SYSCALL msg=audit(1767427929.449:208): arch=c000003e syscall=257 success=no exit=-13 pid=10283 comm="serve"
+
+[N17-05] Host status
+$ getenforce
+Enforcing
+$ getsebool container_use_devices
+container_use_devices --> off

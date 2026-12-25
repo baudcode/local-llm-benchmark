@@ -1,0 +1,6 @@
+topic = "systems-debugging"
+title = "GPU container startup incidents, tier 4"
+human_minutes = 20
+grade_timeout_s = 15
+outputs = ["answer.json"]
+context_files = ["fleet.txt", "node-17.txt", "node-28.txt", "node-36.txt", "node-49.txt"]

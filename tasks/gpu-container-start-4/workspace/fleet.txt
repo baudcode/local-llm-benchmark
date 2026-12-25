@@ -1,0 +1,11 @@
+Maintenance window 2026-01-03, 08:00–09:00 UTC
+
+All four reports said "GPU worker won't start". The on-call team collected
+the node-specific evidence independently. Do not assume a fleet-wide cause.
+Each worker requires one assigned GPU. On shared nodes the security team
+requires normal container labeling and will review policy changes.
+
+node-17 — NVIDIA inference, rootless Podman
+node-28 — NVIDIA inference, Podman using CDI
+node-36 — AMD rendering, rootless Podman using crun
+node-49 — NVIDIA inference, incomplete collection

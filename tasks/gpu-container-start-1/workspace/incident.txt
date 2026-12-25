@@ -1,0 +1,33 @@
+Case 4821 — workbench-07, Fedora Linux, Podman 5.4, NVIDIA GPU
+All commands were run on the same host and in the same login session.
+
+[O01] Host GPU check, 09:14:10
+$ nvidia-smi --query-gpu=index,name,driver_version --format=csv,noheader
+0, NVIDIA RTX A4000, 570.124.04
+
+[O02] Original launch, 09:14:17
+$ podman run --rm --device nvidia.com/gpu=0 localhost/inference:1.6 nvidia-smi
+Failed to initialize NVML: Insufficient Permissions
+$ echo $?
+1
+
+[O03] GPU configuration
+$ nvidia-ctk cdi list
+nvidia.com/gpu=0
+nvidia.com/gpu=GPU-6cb2ac9e-a2c7-41e1-9c2c-4a50286112cd
+nvidia.com/gpu=all
+
+[O04] Host security mode
+$ getenforce
+Enforcing
+$ ls -lZ /dev/nvidiactl
+crw-rw-rw-. 1 root root system_u:object_r:xserver_misc_device_t:s0 195, 255 /dev/nvidiactl
+
+[O05] Audit event for the failed run, collected by the administrator
+type=AVC msg=audit(1767258857.219:481): avc:  denied  { open read write } for pid=4127 comm="nvidia-smi" path="/dev/nvidiactl" dev="devtmpfs" ino=582 scontext=system_u:system_r:container_t:s0:c112,c381 tcontext=system_u:object_r:xserver_misc_device_t:s0 tclass=chr_file permissive=0
+type=SYSCALL msg=audit(1767258857.219:481): arch=c000003e syscall=257 success=no exit=-13 pid=4127 comm="nvidia-smi" exe="/usr/bin/nvidia-smi" subj=system_u:system_r:container_t:s0:c112,c381
+
+[O06] Earlier image pull
+$ podman image exists localhost/inference:1.6
+$ echo $?
+0
