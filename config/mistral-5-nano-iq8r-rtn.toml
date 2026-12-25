@@ -1,0 +1,16 @@
+[run]
+description = "Mistral 5 Nano IQ8R-RTN on one Radeon AI PRO R9700. Four concurrent built-in workers shared one Radiance 2.11.0 server. The client requested medium reasoning effort, which the server mapped to high. Each worker ran three consecutive attempts per task. See the [server settings and four source batches](../../config/mistral-5-nano-iq8r-rtn-backend/BACKEND.md)."
+tasks = "arm-thumb-align,arm-thumb-cases,arm-thumb-loop,arm-thumb-udivmod,duckdb-coco-query,fft-plot-audit,fixedpoint-mapping,flutter-bootstrap,flutter-replay-diary-colors,flutter-replay-diary-filter-labels,flutter-replay-drink-icon-contrast,flutter-replay-drink-large-bottle,hardware-basket,hardware-compatibility,hardware-desktop,hardware-desktop-business,hardware-desktop-business-injection,hardware-inference,hardware-search,hardware-trust,ml-indoor-class-counts,ml-indoor-class-imbalance,nan-analysis,nan-fix,onnx-export-resnet,onnx-export-vit,regex-bre,regex-captures,regex-ere,regex-monitor,regex-raw,rust-gui-hello,rust-rgb-to-bgr,rust-rgb-to-bgr-wasm,rust-rotate-parity,torch-dataset-loader,verilog-cordic,yaml-broken-key,yaml-broken-key-small,yaml-replicas,yaml-replicas-small,zz-trial-b-overfit"
+runs = 3
+max_minutes = 20
+max_steps = 80
+agent_version = "7"
+
+[models.mistral-5-nano-iq8r-rtn]
+base_url = "http://127.0.0.1:19131/v1"
+model_id = "mistral-5-nano"
+api = "responses"
+agent = "builtin"
+context_tokens = 262144
+max_reply_tokens = 8192
+reasoning_effort = "medium"
