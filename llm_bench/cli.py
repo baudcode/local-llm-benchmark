@@ -64,7 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
     ctx.add_argument("--model", help="Configured model name, or result alias with --endpoint.")
     for cmd in (run, ctx):
         cmd.add_argument("--agent", default="", help="Agent name. Default: the agent of the model definition.")
-        cmd.add_argument("--endpoint", "--base-url", help="Use a running Responses API for this command without saving a profile.")
+        cmd.add_argument("--endpoint", "--base-url", help="Use a running API without saving a profile. Graff uses Chat Completions. Other agents default to Responses.")
         cmd.add_argument("--model-id", help="Served model ID with --endpoint. Defaults to the alias, or 'direct'.")
         cmd.add_argument("--api-key-env", help="Environment variable holding the API key for --endpoint.")
         cmd.add_argument("--context-tokens", type=int, help=f"Declare the endpoint context (default: {DEFAULT_ENDPOINT_CONTEXT}) or override managed llama.cpp context.")
@@ -82,6 +82,8 @@ def select(definitions: Definitions, model_name: str, agent_name: str, context_t
     """Resolve the model and the agent of a command from the definition file."""
     model = definitions.model(model_name)
     agent = definitions.agent(agent_name or model.agent)
+    if model.codex_login and agent.kind == "graff":
+        raise DefinitionError(f"model {model.name}: Graff needs a Chat Completions endpoint")
     if model.codex_login and agent.kind != "codex" and model.api != "responses":
         raise DefinitionError(f"model {model.name} uses a Codex login, which requires the Responses API for the built-in agent")
     if model.llama and context_tokens is not None:

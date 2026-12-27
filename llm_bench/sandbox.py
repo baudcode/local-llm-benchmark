@@ -51,7 +51,7 @@ WRITABLE = [
     Path("/private/var/folders"),
     Path("/dev"),
 ]
-SECRET = [".ssh", ".aws", ".codex", ".codex-personal", ".claude", ".config/gh", ".netrc", ".docker", ".kube", "Library/Keychains"]
+SECRET = [".ssh", ".aws", ".codex", ".codex-personal", ".claude", ".graff", ".config/gh", ".netrc", ".docker", ".kube", "Library/Keychains"]
 MAX_OUTPUT_CHARS = 16000
 STOP_GRACE_S = 5
 RUN_TMP_PARENT = Path("/private/tmp" if sys.platform == "darwin" else "/tmp")

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from llm_bench import paths
 
-AGENT_KINDS = ("builtin", "codex")
+AGENT_KINDS = ("builtin", "codex", "graff")
 DEFAULT_REPLY_TOKENS = 8192
 MODEL_KEYS = {"base_url", "max_reply_tokens", "model_id", "api_key_env", "context_tokens", "agent", "reasoning_effort", "codex_login", "llama", "api"}
 AGENT_KEYS = {"kind", "command"}
@@ -179,6 +179,8 @@ def _agent(name: str, table: dict[str, object]) -> AgentDef:
 
 def _check_login_model(name: str, table: dict[str, object], agent: AgentDef) -> None:
     """Validate the endpoint, context size and API for a model using a Codex login."""
+    if agent.kind == "graff":
+        raise DefinitionError(f"model {name}: Graff needs a Chat Completions endpoint")
     if table.get("base_url") or table.get("api_key_env"):
         raise DefinitionError(f"model {name}: codex_login does not go together with base_url or api_key_env")
     if not table.get("context_tokens"):
