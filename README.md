@@ -153,7 +153,7 @@ kind = "codex"
 command = "~/path/to/codex"             # default: `codex` on PATH
 ```
 
-The agents `builtin` and `codex` exist without a table.
+The agents `builtin`, `codex`, and `graff` exist without a table.
 
 A model of a Codex subscription (for example `gpt-6.2-sol`) uses `codex_login = "~/.codex"` in place of `base_url`. A local proxy adds the ChatGPT login outside the sandbox. See [docs/cli.md](docs/cli.md#models-of-a-codex-subscription).
 
@@ -161,13 +161,21 @@ A model of a Codex subscription (for example `gpt-6.2-sol`) uses `codex_login = 
 |---|---|---|---|
 | `builtin` | `llm_bench/agents/builtin.py`: tools `bash`, `write_file`, `edit_file` and `finish` | Chat Completions or Responses | replies and time |
 | `codex` | Codex CLI, `codex exec` | Responses | time only; Codex has no reply limit |
+| `graff` | CodeGraff CLI in one-shot mode | Chat Completions | time only |
+
+With `graff` on your PATH, select it with `--agent graff`. The endpoint must support streaming tool calls. The adapter was verified with Graff 0.302.74.120.
+
+```sh
+python3 -m llm_bench run rust-rgb-to-bgr --agent graff \
+  --endpoint http://127.0.0.1:8080/v1 --model-id YOUR_SERVED_MODEL_ID --context-tokens 32768 --runs 1
+```
 
 Rules that are the same for each agent:
 
-- Agent commands run in the controller sandbox. The harness hides the task sources, host credentials, and other runs, and provides a private `TMPDIR` for each run. Pinned task Python environments are available read-only. Codex and its tools use the same outer sandbox. On Linux, shared tool installations are read-only and Flutter tasks get a private SDK cache.
+- Agent commands run in the controller sandbox. The harness hides the task sources, host credentials, and other runs, and provides a private `TMPDIR` for each run. Pinned task Python environments are available read-only. Codex, Graff, and their tools use the same outer sandbox. On Linux, shared tool installations are read-only and Flutter tasks get a private SDK cache.
 - The first prompt points to `INSTRUCTION.md` and names the answer files.
-- An agent that stops while an answer file does not exist gets a message. The built-in agent refuses `finish`. Codex gets a maximum of 3 follow-up messages.
-- Codex gets a new home folder for each run, so it has no memory of an earlier run.
+- If an answer file is missing, the built-in agent refuses `finish` and Codex gets up to 3 follow-up messages. Graff runs one turn before grading.
+- Codex and Graff get a fresh home folder for each run.
 
 Set `command` of the Codex agent to the Codex program itself. A wrapper on `PATH` can add tools and thus change the agent.
 
