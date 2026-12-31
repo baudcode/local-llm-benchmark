@@ -1,0 +1,25 @@
+# Adapted for replay. Mount the model directory at /models.
+server:
+  host: "127.0.0.1"
+  port: 19131
+memory:
+  gpu-headroom-mib: 160
+models:
+  Muse-Glimmer-1.5-30B:
+    model: /models/Muse-Glimmer-1.5-30B-IQR5-6-DynR9D-DFlash2-IQR3-4.rad
+    tp: 1
+    tp-wire: exact
+    gpu-memory-mib: 31232
+    placement: all_vram
+    kv-cache-dtype: bf16
+    max-model-len: 262144
+    max-num-seqs: 8
+    max-num-batched-tokens: 2048
+    num-speculative-tokens: 15
+    prefix-cache-mib: 4096
+    checkpoint-slots: 32
+    draft-coupling: "on"
+    mm-max-patches: 16384
+    temp: 1.0
+    top-p: 0.95
+    top-k: 64
